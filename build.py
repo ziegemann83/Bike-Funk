@@ -1,16 +1,16 @@
 """Baut eine eigenständige App für das aktuelle System (auf jedem System einmal ausführen).
 
-    macOS:   dist/Motorrad-Diagnose.app
-    Windows: dist/Motorrad-Diagnose/Motorrad-Diagnose.exe
-    Linux:   dist/Motorrad-Diagnose/Motorrad-Diagnose
+    macOS:   dist/BikeFunk.app
+    Windows: dist/BikeFunk/BikeFunk.exe
+    Linux:   dist/BikeFunk/BikeFunk
 
 Voraussetzung: pip install pyinstaller
 """
 import PyInstaller.__main__
 
 PyInstaller.__main__.run([
-    "motodiag/__main__.py",
-    "--name=Motorrad-Diagnose",
+    "bikefunk/__main__.py",
+    "--name=BikeFunk",
     "--windowed",
     "--noconfirm",
     "--collect-submodules=serial.tools",

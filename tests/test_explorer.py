@@ -1,7 +1,7 @@
 import pytest
 
-from motodiag.elm327 import ELM327, ELMError
-from motodiag.explorer import (
+from bikefunk.elm327 import ELM327, ELMError
+from bikefunk.explorer import (
     BLOCKED,
     Ecu,
     Explorer,
@@ -9,8 +9,8 @@ from motodiag.explorer import (
     check_safe,
     parse_can_lines,
 )
-from motodiag.obd import OBD
-from motodiag.simulator import ABS, DASH, ENGINE, VIN, SimulatorTransport
+from bikefunk.obd import OBD
+from bikefunk.simulator import ABS, DASH, ENGINE, VIN, SimulatorTransport
 
 
 class Spy(SimulatorTransport):

@@ -1,9 +1,9 @@
 import pytest
 
-from motodiag.dtc import decode_dtc, describe
-from motodiag.elm327 import ELM327, ELMError, NoData
-from motodiag.obd import OBD, assemble_messages
-from motodiag.simulator import VIN, SimulatorTransport
+from bikefunk.dtc import decode_dtc, describe
+from bikefunk.elm327 import ELM327, ELMError, NoData
+from bikefunk.obd import OBD, assemble_messages
+from bikefunk.simulator import VIN, SimulatorTransport
 
 
 class Scripted:

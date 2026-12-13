@@ -26,7 +26,7 @@ def _open(args) -> tuple[ELM327, OBD]:
 
 
 def main(argv: list[str]) -> int:
-    ap = argparse.ArgumentParser(prog="motodiag", description="OBD2-Motorrad-Diagnose (ELM327)")
+    ap = argparse.ArgumentParser(prog="bikefunk", description="BikeFunk – OBD2-Motorrad-Diagnose (ELM327)")
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("ports", help="serielle Anschlüsse auflisten")
     for name, hlp in (("scan", "FIN, Status und Fehlerspeicher lesen"), ("live", "Live-Daten anzeigen"), ("clear", "Fehlerspeicher löschen")):

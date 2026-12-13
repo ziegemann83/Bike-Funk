@@ -201,7 +201,7 @@ class MainWindow(QMainWindow):
 
     def __init__(self):
         super().__init__()
-        self.setWindowTitle(f"Motorrad-Diagnose {__version__} – OBD2")
+        self.setWindowTitle(f"BikeFunk {__version__} – OBD2")
         self.resize(1000, 680)
         self.supported: list[int] = []
         self.gauges: dict[int, Gauge] = {}
@@ -559,7 +559,7 @@ class MainWindow(QMainWindow):
             self._set_connected(False)
             self.status_lbl.setText("Nicht verbunden")
         self._stop_live()
-        QMessageBox.warning(self, "Motorrad-Diagnose", msg)
+        QMessageBox.warning(self, "BikeFunk", msg)
 
     # --- Live-Daten ------------------------------------------------------------------
     def _build_gauges(self) -> None:
@@ -643,7 +643,7 @@ class MainWindow(QMainWindow):
         )
         if not path:
             return
-        lines = [f"Motorrad-Diagnose – Bericht vom {datetime.now():%d.%m.%Y %H:%M}", ""]
+        lines = [f"BikeFunk – Bericht vom {datetime.now():%d.%m.%Y %H:%M}", ""]
         for key, label in (("vin", "FIN"), ("protocol", "Protokoll"), ("voltage", "Bordspannung")):
             lines.append(f"{label}: {self.info[key].text()}")
         lines += ["", self.mil_lbl.text(), "", "Fehlercodes:"]
@@ -694,7 +694,7 @@ QLabel#gaugeUnit { color: #6b7280; }
 
 def main() -> int:
     app = QApplication(sys.argv)
-    app.setApplicationName("Motorrad-Diagnose")
+    app.setApplicationName("BikeFunk")
     app.setStyle("Fusion")
     app.setStyleSheet(STYLE)
     win = MainWindow()

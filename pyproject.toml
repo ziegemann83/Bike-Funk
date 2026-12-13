@@ -1,7 +1,7 @@
 [project]
-name = "motodiag"
+name = "bikefunk"
 version = "0.1.0"
-description = "OBD2-Motorrad-Diagnose über ELM327 – Mac, Windows, Linux"
+description = "BikeFunk – OBD2-Motorrad-Diagnose über ELM327 – Mac, Windows, Linux"
 requires-python = ">=3.10"
 dependencies = ["PySide6>=6.6", "pyserial>=3.5"]
 
@@ -9,10 +9,10 @@ dependencies = ["PySide6>=6.6", "pyserial>=3.5"]
 dev = ["pytest", "pyinstaller"]
 
 [project.scripts]
-motodiag = "motodiag.__main__:run"
+bikefunk = "bikefunk.__main__:run"
 
 [tool.setuptools]
-packages = ["motodiag"]
+packages = ["bikefunk"]
 
 [tool.pytest.ini_options]
 pythonpath = ["."]

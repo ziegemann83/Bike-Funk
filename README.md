@@ -1,4 +1,4 @@
-# Motorrad-Diagnose (OBD2)
+# BikeFunk – OBD2-Diagnose fürs Motorrad
 
 Diagnoseprogramm für Euro-5-Motorräder mit OBD2, z. B. **Voge** (300/500/525/900 …), über einen
 **ELM327-Adapter**. Läuft auf **macOS, Windows und Linux** (Python + Qt).
@@ -32,7 +32,7 @@ Für Motorräder ohne öffentliche Doku, z. B. Voge, gibt es den Tab **Testmodus
 - **Fehlerspeicher lesen:** UDS 19 02 bzw. KWP 18, auch für Steuergeräte ohne OBD, z. B. das ABS.
 - **Eigene Anfrage:** Hex-Bytes an das gewählte Steuergerät senden.
 
-**Sicherheitssperre:** Jede Anfrage läuft durch `check_safe` in `motodiag/explorer.py`. Erlaubt sind nur
+**Sicherheitssperre:** Jede Anfrage läuft durch `check_safe` in `bikefunk/explorer.py`. Erlaubt sind nur
 lesende Dienste (OBD 01/02/03/06/07/09/0A, UDS 22/19/3E, KWP 1A/21/18/17). Gesperrt sind unter anderem
 Löschen (04/14), Sitzungswechsel (10), Reset (11), Freischaltung (27), Schreiben (2E/3B/3D),
 Aktortests (2F/30/31) und Flashen (34–37). Danach wird der Adapter automatisch auf OBD zurückgestellt.
@@ -62,7 +62,7 @@ Voge-/Loncin-spezifischen Protokollen und sind hier **nicht** enthalten. Herstel
 python3 -m venv .venv
 source .venv/bin/activate          # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
-python -m motodiag                 # startet die Oberfläche
+python -m bikefunk                 # startet die Oberfläche
 ```
 
 **Linux:** Dein Benutzer braucht Zugriff auf den seriellen Port:
@@ -79,11 +79,11 @@ python -m motodiag                 # startet die Oberfläche
 ## Kommandozeile
 
 ```bash
-python -m motodiag ports                       # Anschlüsse auflisten
-python -m motodiag scan /dev/ttyUSB0           # FIN, Status, Fehlercodes
-python -m motodiag live COM3                   # Live-Daten
-python -m motodiag clear 192.168.0.10:35000    # Fehler löschen (WLAN)
-python -m motodiag scan sim                    # mit Simulator
+python -m bikefunk ports                       # Anschlüsse auflisten
+python -m bikefunk scan /dev/ttyUSB0           # FIN, Status, Fehlercodes
+python -m bikefunk live COM3                   # Live-Daten
+python -m bikefunk clear 192.168.0.10:35000    # Fehler löschen (WLAN)
+python -m bikefunk scan sim                    # mit Simulator
 ```
 
 ## Eigenständige App bauen
@@ -106,11 +106,11 @@ pytest
 
 | Datei | Aufgabe |
 |---|---|
-| `motodiag/transport.py` | Seriell (USB/Bluetooth) und TCP (WLAN) |
-| `motodiag/elm327.py` | ELM327-Befehle, Initialisierung, Fehlermeldungen |
-| `motodiag/obd.py` | OBD2-Dienste: Live-Daten, Fehlercodes, FIN, CAN-Mehrfachrahmen |
-| `motodiag/dtc.py` | Fehlercode-Dekodierung und deutsche Beschreibungen |
-| `motodiag/explorer.py` | Testmodus mit Sicherheitssperre |
-| `motodiag/simulator.py` | Simulierter Adapter + Motorrad (Motor, ABS, Cockpit) |
-| `motodiag/gui.py` | Qt-Oberfläche |
-| `motodiag/cli.py` | Kommandozeile |
+| `bikefunk/transport.py` | Seriell (USB/Bluetooth) und TCP (WLAN) |
+| `bikefunk/elm327.py` | ELM327-Befehle, Initialisierung, Fehlermeldungen |
+| `bikefunk/obd.py` | OBD2-Dienste: Live-Daten, Fehlercodes, FIN, CAN-Mehrfachrahmen |
+| `bikefunk/dtc.py` | Fehlercode-Dekodierung und deutsche Beschreibungen |
+| `bikefunk/explorer.py` | Testmodus mit Sicherheitssperre |
+| `bikefunk/simulator.py` | Simulierter Adapter + Motorrad (Motor, ABS, Cockpit) |
+| `bikefunk/gui.py` | Qt-Oberfläche |
+| `bikefunk/cli.py` | Kommandozeile |
