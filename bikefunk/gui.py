@@ -9,7 +9,7 @@ from datetime import datetime
 from collections import deque
 
 from PySide6.QtCore import QObject, QPointF, Qt, QThread, QTimer, Signal, Slot
-from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPainterPath, QPen
+from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPainterPath, QPalette, QPen
 
 
 def _asset(name: str) -> str:
@@ -1425,6 +1425,11 @@ QListWidget { background: #ffffff; border: 1px solid #E1E3E8; border-radius: 10p
 QListWidget::item { padding: 5px 6px; }
 QListWidget::item:selected { background: #E8F1FF; color: #1d2026; }
 QTextEdit, QPlainTextEdit { border: 1px solid #E1E3E8; border-radius: 10px; background: #ffffff; }
+QDialog, QMessageBox { background: #F2F3F5; }
+QMessageBox QLabel, QDialog QLabel { color: #1d2026; }
+QMenu { background: #ffffff; color: #1d2026; border: 1px solid #E1E3E8; }
+QMenu::item { padding: 6px 22px; }
+QMenu::item:selected { background: #E8F1FF; color: #1d2026; }
 """
 
 
@@ -1432,6 +1437,23 @@ def main() -> int:
     app = QApplication(sys.argv)
     app.setApplicationName("BikeFunk")
     app.setStyle("Fusion")
+    # Festes helles Thema – unabhängig vom macOS/Windows-Dark-Mode. Sonst erben
+    # Dialoge und Menüs den dunklen System-Hintergrund, während der Text dunkel
+    # bleibt ("schwarz auf schwarz").
+    pal = QPalette()
+    pal.setColor(QPalette.ColorRole.Window, QColor("#F2F3F5"))
+    pal.setColor(QPalette.ColorRole.WindowText, QColor("#1d2026"))
+    pal.setColor(QPalette.ColorRole.Base, QColor("#ffffff"))
+    pal.setColor(QPalette.ColorRole.AlternateBase, QColor("#F7F8FA"))
+    pal.setColor(QPalette.ColorRole.Text, QColor("#1d2026"))
+    pal.setColor(QPalette.ColorRole.Button, QColor("#ffffff"))
+    pal.setColor(QPalette.ColorRole.ButtonText, QColor("#1d2026"))
+    pal.setColor(QPalette.ColorRole.ToolTipBase, QColor("#ffffff"))
+    pal.setColor(QPalette.ColorRole.ToolTipText, QColor("#1d2026"))
+    pal.setColor(QPalette.ColorRole.PlaceholderText, QColor("#6B7280"))
+    pal.setColor(QPalette.ColorRole.Highlight, QColor("#0A84FF"))
+    pal.setColor(QPalette.ColorRole.HighlightedText, QColor("#ffffff"))
+    app.setPalette(pal)
     base = app.font()
     base.setPointSize(max(base.pointSize(), 13))
     app.setFont(base)
