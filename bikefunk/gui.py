@@ -11,6 +11,11 @@ from PySide6.QtCore import QObject, QPointF, Qt, QThread, QTimer, Signal, Slot
 from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import (
     QApplication,
+    QCheckBox,
+    QGroupBox,
+    QListWidget,
+    QListWidgetItem,
+    QSplitter,
     QComboBox,
     QFileDialog,
     QFormLayout,
@@ -34,6 +39,8 @@ from PySide6.QtWidgets import (
 
 from . import __version__
 from .capture import parse_capture, report
+from .garage import Garage
+from .health import BatteryVerdict, CsvLogger, battery_verdict, parse_voltage
 from .elm327 import ELM327, NoData
 from .explorer import Ecu, Explorer, UnsafeRequest, check_safe
 from .obd import OBD, PIDS
@@ -61,6 +68,9 @@ class Worker(QObject):
     explore_progress = Signal(int, int)
     explore_done = Signal()
     explore_capture = Signal(object)
+    explore_ident = Signal(str, dict)
+    extras = Signal(dict)
+    battery = Signal(object)
 
     def __init__(self):
         super().__init__()
@@ -85,6 +95,7 @@ class Worker(QObject):
             self.obd = OBD(self.elm)
             supported = self.obd.supported_pids()
             result = {
+                "is_sim": isinstance(transport, SimulatorTransport),
                 "version": info.version,
                 "protocol": info.protocol_name,
                 "vin": self.obd.read_vin() or "– (nicht übermittelt)",
@@ -124,9 +135,54 @@ class Worker(QObject):
             found = []
             for mode in (0x03, 0x07, 0x0A):
                 found += self.obd.read_dtcs(mode)
+            extras = {"readiness": None, "freeze": None, "status": None}
+            for key, fn in (
+                ("status", self.obd.read_status),
+                ("readiness", self.obd.read_readiness),
+                ("freeze", lambda: self.obd.read_freeze_frame(LIVE_ORDER) if found else None),
+            ):
+                try:
+                    extras[key] = fn()
+                except (NoData, IndexError):
+                    pass
             self.dtcs.emit(found)
+            self.extras.emit(extras)
+            if extras["status"] is not None:
+                self.status.emit(extras["status"])
         except Exception as exc:
             self.failed.emit(f"Fehlerspeicher lesen fehlgeschlagen: {exc}")
+
+    @Slot()
+    def check_battery(self) -> None:
+        if not self.obd:
+            return
+        try:
+            volts = parse_voltage(self.elm.battery_voltage())
+            try:
+                running = self.obd.read_pid(0x0C).value > 400
+            except NoData:
+                running = False
+            if volts is None:
+                raise ValueError("Adapter liefert keine Spannung")
+            self.battery.emit(battery_verdict(volts, running))
+        except Exception as exc:
+            self.failed.emit(f"Batteriecheck fehlgeschlagen: {exc}")
+
+    @Slot(str)
+    def sim_action(self, action: str) -> None:
+        """Nur im Simulator: Fehler einbauen oder schwache Batterie simulieren."""
+        t = self.elm.transport if self.elm else None
+        if not isinstance(t, SimulatorTransport):
+            return
+        if action == "fault":
+            import random
+
+            t.inject_fault(*random.choice([(0x03, 0x01), (0x01, 0x17), (0x05, 0x06), (0x01, 0x23), (0x03, 0x35)]))
+        elif action == "battery_on":
+            t.weak_battery = True
+        elif action == "battery_off":
+            t.weak_battery = False
+        self.read_dtcs()
 
     @Slot()
     def clear_dtcs(self) -> None:
@@ -157,7 +213,8 @@ class Worker(QObject):
             elif op == "scan":
                 self.explore_ecus.emit(ex.scan(progress=self.explore_progress.emit))
             elif op == "identify":
-                ex.identify(job["ecu"])
+                ident = ex.identify(job["ecu"])
+                self.explore_ident.emit(job["ecu"].label, {f"{k:04X}": v for k, v in ident.items()})
             elif op == "dtcs":
                 ex.read_dtcs(job["ecu"])
             elif op == "custom":
@@ -261,6 +318,8 @@ class MainWindow(QMainWindow):
     req_dtcs = Signal()
     req_clear = Signal()
     req_explore = Signal(dict)
+    req_battery = Signal()
+    req_sim = Signal(str)
 
     def __init__(self):
         super().__init__()
@@ -270,6 +329,11 @@ class MainWindow(QMainWindow):
         self.gauges: dict[int, Gauge] = {}
         self.polling = False
         self.busy = False
+        self.garage = Garage()
+        self.vehicle_key: str | None = None
+        self.csv_logger: CsvLogger | None = None
+        self.last_extras: dict = {}
+        self.last_dtcs: list = []
 
         self.thread = QThread(self)
         self.worker = Worker()
@@ -293,6 +357,11 @@ class MainWindow(QMainWindow):
         self.worker.explore_progress.connect(self._on_progress)
         self.worker.explore_done.connect(self._on_explore_done)
         self.worker.explore_capture.connect(self._on_capture)
+        self.worker.explore_ident.connect(self._on_ident)
+        self.worker.extras.connect(self._on_extras)
+        self.worker.battery.connect(self._on_battery)
+        self.req_battery.connect(self.worker.check_battery)
+        self.req_sim.connect(self.worker.sim_action)
         self.thread.start()
 
         self.timer = QTimer(self)
@@ -307,6 +376,7 @@ class MainWindow(QMainWindow):
         self.tabs.addTab(self._build_live(), "Live-Daten")
         self.tabs.addTab(self._build_dtcs(), "Fehlerspeicher")
         self.tabs.addTab(self._build_explorer(), "Testmodus")
+        self.tabs.addTab(self._build_garage(), "Garage")
         self.tabs.addTab(self._build_log(), "Protokoll")
         root.addWidget(self.tabs)
         self.setCentralWidget(central)
@@ -351,8 +421,9 @@ class MainWindow(QMainWindow):
         self.mil_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
         lay.addWidget(self.mil_lbl)
         form = QFormLayout()
-        self.info = {k: QLabel("–") for k in ("vin", "protocol", "version", "voltage", "supported")}
+        self.info = {k: QLabel("–") for k in ("vehicle", "vin", "protocol", "version", "voltage", "supported")}
         for k, label in (
+            ("vehicle", "Fahrzeug (Garage)"),
             ("vin", "Fahrzeug-Ident-Nr. (FIN)"),
             ("protocol", "Protokoll"),
             ("version", "Adapter"),
@@ -362,6 +433,38 @@ class MainWindow(QMainWindow):
             self.info[k].setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
             form.addRow(label + ":", self.info[k])
         lay.addLayout(form)
+
+        row = QHBoxLayout()
+        bat_box = QGroupBox("Batterie und Ladung")
+        bl = QVBoxLayout(bat_box)
+        self.bat_btn = QPushButton("Batterie prüfen")
+        self.bat_btn.clicked.connect(self.req_battery.emit)
+        self.bat_lbl = QLabel("Motor aus: Ruhespannung · Motor an: Ladespannung")
+        self.bat_lbl.setObjectName("verdict")
+        self.bat_lbl.setWordWrap(True)
+        bl.addWidget(self.bat_btn, alignment=Qt.AlignmentFlag.AlignLeft)
+        bl.addWidget(self.bat_lbl)
+        rdy_box = QGroupBox("Bereitschaftstests (Readiness)")
+        rl = QVBoxLayout(rdy_box)
+        self.ready_lbl = QLabel("–")
+        self.ready_lbl.setWordWrap(True)
+        rl.addWidget(self.ready_lbl)
+        row.addWidget(bat_box, 1)
+        row.addWidget(rdy_box, 1)
+        lay.addLayout(row)
+
+        self.sim_box = QGroupBox("Simulator")
+        sl = QHBoxLayout(self.sim_box)
+        fault_btn = QPushButton("Zufälligen Fehler einbauen")
+        fault_btn.clicked.connect(lambda: self.req_sim.emit("fault"))
+        self.weak_chk = QCheckBox("Schwache Batterie")
+        self.weak_chk.toggled.connect(lambda on: self.req_sim.emit("battery_on" if on else "battery_off"))
+        sl.addWidget(fault_btn)
+        sl.addWidget(self.weak_chk)
+        sl.addStretch()
+        self.sim_box.setVisible(False)
+        lay.addWidget(self.sim_box)
+
         hint = QLabel(
             "Tipp: Zündung einschalten, Seitenständer/Notaus so, dass das Steuergerät aktiv ist. "
             "Der Motor muss für Fehlerspeicher und FIN nicht laufen."
@@ -379,6 +482,13 @@ class MainWindow(QMainWindow):
         self.live_btn = QPushButton("Live-Daten starten")
         self.live_btn.clicked.connect(self._toggle_live)
         top.addWidget(self.live_btn)
+        self.rec_btn = QPushButton("● Aufzeichnen (CSV) …")
+        self.rec_btn.setCheckable(True)
+        self.rec_btn.toggled.connect(self._toggle_recording)
+        self.rec_lbl = QLabel("")
+        self.rec_lbl.setObjectName("hint")
+        top.addWidget(self.rec_btn)
+        top.addWidget(self.rec_lbl)
         top.addStretch()
         lay.addLayout(top)
         self.gauge_grid = QGridLayout()
@@ -397,7 +507,10 @@ class MainWindow(QMainWindow):
         self.clear_btn.clicked.connect(self._clear_dtcs)
         self.export_btn = QPushButton("Bericht speichern …")
         self.export_btn.clicked.connect(self._export_report)
-        for b in (self.read_btn, self.clear_btn, self.export_btn):
+        self.copy_btn = QPushButton("Kopieren")
+        self.copy_btn.setToolTip("Bericht in die Zwischenablage kopieren (zum Einfügen in WhatsApp, E-Mail, Forum …)")
+        self.copy_btn.clicked.connect(self._copy_report)
+        for b in (self.read_btn, self.clear_btn, self.export_btn, self.copy_btn):
             top.addWidget(b)
         top.addStretch()
         lay.addLayout(top)
@@ -409,6 +522,13 @@ class MainWindow(QMainWindow):
         lay.addWidget(self.dtc_table)
         self.dtc_summary = QLabel("Noch nicht gelesen.")
         lay.addWidget(self.dtc_summary)
+        ff_box = QGroupBox("Freeze Frame – Werte im Moment, als der Fehler gespeichert wurde")
+        fl = QVBoxLayout(ff_box)
+        self.ff_lbl = QLabel("–")
+        self.ff_lbl.setWordWrap(True)
+        self.ff_lbl.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        fl.addWidget(self.ff_lbl)
+        lay.addWidget(ff_box)
         return w
 
     def _build_explorer(self) -> QWidget:
@@ -507,8 +627,17 @@ class MainWindow(QMainWindow):
     def _explore_print(self, text: str) -> None:
         self.explore_view.appendPlainText(text)
 
+    @Slot(str, dict)
+    def _on_ident(self, label: str, ident: dict) -> None:
+        if self.vehicle_key and ident:
+            self.garage.record_ident(self.vehicle_key, label, ident)
+            self._refresh_garage(select=self.vehicle_key)
+
     @Slot(list)
     def _on_ecus(self, ecus: list) -> None:
+        if self.vehicle_key and ecus:
+            self.garage.record_ecus(self.vehicle_key, [e.label for e in ecus])
+            self._refresh_garage(select=self.vehicle_key)
         self.ecu_box.clear()
         for e in ecus:
             self.ecu_box.addItem(e.label, e)
@@ -572,6 +701,133 @@ class MainWindow(QMainWindow):
             with open(path, "w", encoding="utf-8") as f:
                 f.write(self.explore_view.toPlainText())
 
+    def _build_garage(self) -> QWidget:
+        split = QSplitter()
+        left = QWidget()
+        ll = QVBoxLayout(left)
+        ll.addWidget(QLabel("Fahrzeuge"))
+        self.garage_list = QListWidget()
+        self.garage_list.currentItemChanged.connect(lambda *_: self._show_vehicle())
+        ll.addWidget(self.garage_list)
+        del_btn = QPushButton("Fahrzeug entfernen …")
+        del_btn.setObjectName("danger")
+        del_btn.clicked.connect(self._remove_vehicle)
+        ll.addWidget(del_btn)
+
+        right = QWidget()
+        rl = QVBoxLayout(right)
+        name_row = QHBoxLayout()
+        self.name_edit = QLineEdit()
+        self.name_edit.setPlaceholderText("Name, z. B. „Meine 525 DSX“")
+        name_btn = QPushButton("Umbenennen")
+        name_btn.clicked.connect(self._rename_vehicle)
+        self.name_edit.returnPressed.connect(self._rename_vehicle)
+        name_row.addWidget(self.name_edit)
+        name_row.addWidget(name_btn)
+        rl.addLayout(name_row)
+        self.vehicle_lbl = QLabel("Noch keine Fahrzeuge – einfach verbinden, dann landet das Motorrad hier.")
+        self.vehicle_lbl.setWordWrap(True)
+        self.vehicle_lbl.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        rl.addWidget(self.vehicle_lbl)
+        rl.addWidget(QLabel("Notizen (z. B. Wartung, Umbauten, was getestet wurde):"))
+        self.notes_edit = QPlainTextEdit()
+        self.notes_edit.setMaximumHeight(70)
+        self.notes_edit.textChanged.connect(self._save_notes)
+        rl.addWidget(self.notes_edit)
+        rl.addWidget(QLabel("Verlauf:"))
+        self.history_table = QTableWidget(0, 4)
+        self.history_table.setHorizontalHeaderLabels(["Zeit", "Warnlampe", "Batterie/Spannung", "Fehlercodes"])
+        self.history_table.horizontalHeader().setSectionResizeMode(3, QHeaderView.ResizeMode.Stretch)
+        self.history_table.verticalHeader().setVisible(False)
+        self.history_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        rl.addWidget(self.history_table)
+        split.addWidget(left)
+        split.addWidget(right)
+        split.setSizes([260, 740])
+        self._refresh_garage()
+        return split
+
+    def _refresh_garage(self, select: str | None = None) -> None:
+        current = select or (self.garage_list.currentItem().data(Qt.ItemDataRole.UserRole)
+                             if self.garage_list.currentItem() else None)
+        self.garage_list.blockSignals(True)
+        self.garage_list.clear()
+        for key in sorted(self.garage.vehicles, key=lambda k: self.garage.vehicles[k].get("last_seen", ""), reverse=True):
+            item = QListWidgetItem(self.garage.display_name(key))
+            item.setData(Qt.ItemDataRole.UserRole, key)
+            self.garage_list.addItem(item)
+            if key == current:
+                self.garage_list.setCurrentItem(item)
+        if self.garage_list.currentItem() is None and self.garage_list.count():
+            self.garage_list.setCurrentRow(0)
+        self.garage_list.blockSignals(False)
+        self._show_vehicle()
+
+    def _selected_vehicle(self) -> str | None:
+        item = self.garage_list.currentItem()
+        return item.data(Qt.ItemDataRole.UserRole) if item else None
+
+    def _show_vehicle(self) -> None:
+        key = self._selected_vehicle()
+        if not key:
+            self.history_table.setRowCount(0)
+            return
+        v = self.garage.vehicles[key]
+        self.name_edit.setText(v.get("name", ""))
+        self.notes_edit.blockSignals(True)
+        self.notes_edit.setPlainText(v.get("notes", ""))
+        self.notes_edit.blockSignals(False)
+        ecus = "".join(
+            f"<br>&nbsp;&nbsp;• {label}" + "".join(f"<br>&nbsp;&nbsp;&nbsp;&nbsp;{k}: {val}" for k, val in ident.items())
+            for label, ident in v.get("ecus", {}).items()
+        ) or " – (Testmodus → Steuergeräte suchen)"
+        self.vehicle_lbl.setText(
+            f"<b>FIN:</b> {v.get('vin') or '–'}<br><b>Protokoll:</b> {v.get('protocol', '–')}"
+            f"<br><b>Zuerst gesehen:</b> {v.get('first_seen', '–').replace('T', ' ')}"
+            f" · <b>zuletzt:</b> {v.get('last_seen', '–').replace('T', ' ')}"
+            f"<br><b>Bestätigte Live-Werte:</b> {', '.join(v.get('supported', [])) or '–'}"
+            f"<br><b>Steuergeräte:</b>{ecus}"
+        )
+        hist = self.garage.history(key)
+        self.history_table.setRowCount(len(hist))
+        for row, h in enumerate(hist):
+            mil = "–" if h.get("mil") is None else ("AN" if h["mil"] else "aus")
+            codes = ", ".join(d["code"] for d in h.get("dtcs", [])) if "dtcs" in h else ""
+            if "dtcs" in h and not codes:
+                codes = "keine ✓"
+            cells = (h["time"].replace("T", " "), mil, h.get("battery") or h.get("voltage", ""), codes)
+            for col, text in enumerate(cells):
+                self.history_table.setItem(row, col, QTableWidgetItem(text))
+        self.history_table.resizeColumnsToContents()
+
+    def _rename_vehicle(self) -> None:
+        key = self._selected_vehicle()
+        if key:
+            self.garage.rename(key, self.name_edit.text())
+            if key == self.vehicle_key:
+                self.info["vehicle"].setText(self.garage.display_name(key))
+            self._refresh_garage(select=key)
+
+    def _save_notes(self) -> None:
+        key = self._selected_vehicle()
+        if key:
+            self.garage.set_notes(key, self.notes_edit.toPlainText())
+
+    def _remove_vehicle(self) -> None:
+        key = self._selected_vehicle()
+        if not key:
+            return
+        answer = QMessageBox.question(
+            self, "Fahrzeug entfernen",
+            f"„{self.garage.display_name(key)}“ mit allen Verlaufseinträgen aus der Garage entfernen?\n"
+            "Das lässt sich nicht rückgängig machen.",
+        )
+        if answer == QMessageBox.StandardButton.Yes:
+            self.garage.remove_vehicle(key)
+            if key == self.vehicle_key:
+                self.vehicle_key = None
+            self._refresh_garage()
+
     def _build_log(self) -> QWidget:
         w = QWidget()
         lay = QVBoxLayout(w)
@@ -622,7 +878,8 @@ class MainWindow(QMainWindow):
             wdg.setEnabled(not on)
         if not on:
             self._port_changed()
-        for b in (self.live_btn, self.read_btn, self.clear_btn, *getattr(self, "explore_buttons", [])):
+        for b in (self.live_btn, self.read_btn, self.clear_btn, self.bat_btn, self.rec_btn,
+                  *getattr(self, "explore_buttons", [])):
             b.setEnabled(on)
 
     @Slot(dict)
@@ -640,6 +897,13 @@ class MainWindow(QMainWindow):
         self.info["supported"].setWordWrap(True)
         self._show_status(r["status"])
         self._build_gauges()
+        self.sim_box.setVisible(r.get("is_sim", False))
+        vin = r["vin"] if not r["vin"].startswith("–") else None
+        self.vehicle_key = self.garage.record_connection(
+            vin, r["protocol"], r["version"], [PIDS[p].name for p in self.supported]
+        )
+        self.info["vehicle"].setText(self.garage.display_name(self.vehicle_key))
+        self._refresh_garage(select=self.vehicle_key)
         self.req_dtcs.emit()
 
     def _show_status(self, status) -> None:
@@ -656,6 +920,8 @@ class MainWindow(QMainWindow):
 
     @Slot()
     def _on_disconnected(self) -> None:
+        if self.rec_btn.isChecked():
+            self.rec_btn.setChecked(False)
         self._set_connected(False)
         self.status_lbl.setText("Nicht verbunden")
         self.status_lbl.setProperty("ok", False)
@@ -705,11 +971,77 @@ class MainWindow(QMainWindow):
         for r in readings:
             if r.pid in self.gauges:
                 self.gauges[r.pid].show_reading(r.text, r.value)
+        if self.csv_logger and readings:
+            self.csv_logger.write(readings)
+            self.rec_lbl.setText(f"{self.csv_logger.rows} Zeilen aufgezeichnet")
+
+    def _toggle_recording(self, on: bool) -> None:
+        if not on:
+            if self.csv_logger:
+                self.csv_logger.close()
+                self.rec_lbl.setText(f"Gespeichert ({self.csv_logger.rows} Zeilen)")
+            self.csv_logger = None
+            self.rec_btn.setText("● Aufzeichnen (CSV) …")
+            return
+        path, _ = QFileDialog.getSaveFileName(
+            self, "Aufzeichnung speichern", f"fahrt-{datetime.now():%Y%m%d-%H%M}.csv", "CSV (*.csv)"
+        )
+        if not path:
+            self.rec_btn.blockSignals(True)
+            self.rec_btn.setChecked(False)
+            self.rec_btn.blockSignals(False)
+            return
+        cols = [(p, PIDS[p].name, PIDS[p].unit) for p in self.supported]
+        self.csv_logger = CsvLogger(open(path, "w", encoding="utf-8-sig", newline=""), cols)
+        self.rec_btn.setText("■ Aufzeichnung stoppen")
+        if not self.polling:
+            self._toggle_live()
 
     # --- Fehlerspeicher -------------------------------------------------------------------
     def _read_dtcs(self) -> None:
         self.dtc_summary.setText("Lese Fehlerspeicher …")
         self.req_dtcs.emit()
+
+    @Slot(dict)
+    def _on_extras(self, ex: dict) -> None:
+        self.last_extras = ex
+        mons = ex.get("readiness")
+        if mons:
+            done = sum(m.ready for m in mons)
+            self.ready_lbl.setText(
+                f"{done} von {len(mons)} bereit<br>" +
+                "<br>".join(f"{'✅' if m.ready else '⏳'} {m.name}" for m in mons)
+            )
+        else:
+            self.ready_lbl.setText("Nicht verfügbar")
+        ff = ex.get("freeze")
+        if ff:
+            vals = "  ·  ".join(f"{r.name}: {r.text} {r.unit}" for r in ff.readings) or "keine Werte übermittelt"
+            self.ff_lbl.setText(f"<b>{ff.dtc}</b> – {ff.description}<br>{vals}")
+        else:
+            self.ff_lbl.setText("Kein Freeze Frame gespeichert.")
+        if self.vehicle_key:
+            st = ex.get("status")
+            self.garage.record_session(
+                self.vehicle_key,
+                mil=None if st is None else st.mil_on,
+                voltage=self.info["voltage"].text(),
+                dtcs=[{"code": d.code, "kind": d.kind, "description": d.description} for d in self.last_dtcs],
+                readiness=None if not mons else {m.name: m.ready for m in mons},
+                freeze=None if not ff else {"dtc": ff.dtc, **{r.name: r.text for r in ff.readings}},
+            )
+            self._refresh_garage(select=self.vehicle_key)
+
+    @Slot(object)
+    def _on_battery(self, v: BatteryVerdict) -> None:
+        icon = {"ok": "✅", "warn": "⚠️", "bad": "❌"}[v.level]
+        mode = "Motor läuft" if v.engine_running else "Motor aus"
+        self.bat_lbl.setText(f"{icon} {v.voltage:.1f} V ({mode}): {v.text}")
+        self.bat_lbl.setProperty("level", v.level)
+        self.bat_lbl.style().polish(self.bat_lbl)
+        if self.vehicle_key:
+            self.garage.record_session(self.vehicle_key, battery=f"{v.voltage:.1f} V – {v.text}")
+            self._refresh_garage(select=self.vehicle_key)
 
     @Slot(list)
     def _on_dtcs(self, dtcs: list) -> None:
@@ -753,14 +1085,28 @@ class MainWindow(QMainWindow):
         )
         if not path:
             return
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(self._report_text())
+
+    def _report_text(self) -> str:
         lines = [f"BikeFunk – Bericht vom {datetime.now():%d.%m.%Y %H:%M}", ""]
-        for key, label in (("vin", "FIN"), ("protocol", "Protokoll"), ("voltage", "Bordspannung")):
+        for key, label in (("vehicle", "Fahrzeug"), ("vin", "FIN"), ("protocol", "Protokoll"), ("voltage", "Bordspannung")):
             lines.append(f"{label}: {self.info[key].text()}")
         lines += ["", self.mil_lbl.text(), "", "Fehlercodes:"]
-        dtcs = getattr(self, "last_dtcs", [])
-        lines += [f"  {d.code}  ({d.kind})  {d.description}" for d in dtcs] or ["  keine"]
-        with open(path, "w", encoding="utf-8") as f:
-            f.write("\n".join(lines) + "\n")
+        lines += [f"  {d.code}  ({d.kind})  {d.description}" for d in self.last_dtcs] or ["  keine"]
+        ff = self.last_extras.get("freeze")
+        if ff:
+            lines += ["", f"Freeze Frame zu {ff.dtc}:"] + [f"  {r.name}: {r.text} {r.unit}" for r in ff.readings]
+        mons = self.last_extras.get("readiness")
+        if mons:
+            lines += ["", "Bereitschaftstests:"] + [f"  {'bereit' if m.ready else 'NICHT bereit'}: {m.name}" for m in mons]
+        if self.bat_lbl.text() and "V (" in self.bat_lbl.text():
+            lines += ["", "Batterie: " + self.bat_lbl.text()[2:]]
+        return "\n".join(lines) + "\n"
+
+    def _copy_report(self) -> None:
+        QApplication.clipboard().setText(self._report_text())
+        self.dtc_summary.setText(self.dtc_summary.text().split("  ·  ")[0] + "  ·  Bericht kopiert ✓")
 
     # --- Protokoll ----------------------------------------------------------------------
     @Slot(str)
@@ -794,6 +1140,11 @@ QLabel#mil { font-size: 18px; font-weight: 600; padding: 14px; border-radius: 8p
 QLabel#mil[state="on"] { background: #fff4e5; color: #b54708; border: 1px solid #f79009; }
 QLabel#mil[state="off"] { background: #ecfdf3; color: #067647; border: 1px solid #75e0a7; }
 QLabel#hint { color: #6b7280; }
+QLabel#verdict[level="ok"] { color: #067647; font-weight: 600; }
+QLabel#verdict[level="warn"] { color: #b54708; font-weight: 600; }
+QLabel#verdict[level="bad"] { color: #b42318; font-weight: 600; }
+QGroupBox { font-weight: 600; border: 1px solid #e2e5e9; border-radius: 8px; margin-top: 10px; padding: 10px 8px 8px 8px; }
+QGroupBox::title { subcontrol-origin: margin; left: 10px; padding: 0 4px; }
 QLabel#safe { background: #eff6ff; border: 1px solid #bfdbfe; border-radius: 8px; padding: 10px; color: #1e3a8a; }
 QFrame#gauge { background: #ffffff; border: 1px solid #e2e5e9; border-radius: 10px; min-width: 190px; }
 QLabel#gaugeTitle { color: #6b7280; font-size: 12px; }

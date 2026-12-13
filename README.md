@@ -7,6 +7,13 @@ Diagnoseprogramm für Euro-5-Motorräder mit OBD2, z. B. **Voge** (300/500/525/9
 
 ## Was es kann
 
+- **Garage:** merkt sich jedes Motorrad (nach FIN), was daran bestätigt funktioniert, die gefundenen
+  Steuergeräte samt Identifikation und einen Verlauf jeder Diagnose. Lokal gespeichert, nichts geht ins Netz.
+- **Batterie- und Ladecheck** in Klartext (Ruhe- und Ladespannung, mit Ampel)
+- **Bereitschaftstests (Readiness)** und **Freeze Frame** (Messwerte im Moment des Fehlers)
+- **Live-Daten als CSV aufzeichnen** (öffnet direkt in Excel/LibreOffice)
+- **Bericht kopieren** für WhatsApp, E-Mail oder Forum
+- **Mini-Diagramme** bei den Live-Werten
 - Verbindung per **USB**, **Bluetooth** (klassisch, erscheint als serieller Port) oder **WLAN**-ELM327
 - Automatische Protokollerkennung: **CAN** (ISO 15765-4) und **K-Line** (ISO 9141 / KWP2000)
 - **Fehlerspeicher**: gespeicherte, ausstehende und permanente Codes mit deutscher Beschreibung
@@ -37,6 +44,23 @@ lesende Dienste (OBD 01/02/03/06/07/09/0A, UDS 22/19/3E, KWP 1A/21/18/17). Gespe
 Löschen (04/14), Sitzungswechsel (10), Reset (11), Freischaltung (27), Schreiben (2E/3B/3D),
 Aktortests (2F/30/31) und Flashen (34–37). Danach wird der Adapter automatisch auf OBD zurückgestellt.
 Ergebnisse lassen sich als Text speichern, um sie später auszuwerten.
+
+## Wo werden die Daten gespeichert?
+
+Die Garage (Fahrzeuge, Verlauf, Notizen) liegt als `garage.json` lokal:
+`~/Library/Application Support/BikeFunk` (macOS), `%APPDATA%\\BikeFunk` (Windows),
+`~/.local/share/bikefunk` (Linux). Mit der Umgebungsvariable `BIKEFUNK_HOME` lässt sich ein
+anderer Ordner wählen (z. B. ein USB-Stick). BikeFunk sendet nichts ins Internet.
+
+## Kennfeld / ECU-Tuning – bewusst nicht enthalten
+
+BikeFunk **liest** nur. Das Motorkennfeld (die Abstimmung im Steuergerät) auszulesen oder zu
+verändern ist etwas grundlegend anderes als Diagnose: Es braucht Zugriff auf den Flash-Speicher
+des Bosch-MSE-Steuergeräts, läuft über eigene Werkzeuge und Hardware (z. B. J2534/Scanmatik),
+kann das Steuergerät unbrauchbar machen und berührt Garantie, Abgas- und Zulassungsrecht.
+Das ist nicht das Ziel dieses Programms und ist durch die Sicherheitssperre im Testmodus
+ausgeschlossen. Wer in diese Richtung will, findet in [docs/RECHERCHE.md](docs/RECHERCHE.md)
+Hinweise auf die passenden (nicht-diagnostischen) Projekte.
 
 ## Grenzen
 
@@ -111,6 +135,10 @@ pytest
 | `bikefunk/obd.py` | OBD2-Dienste: Live-Daten, Fehlercodes, FIN, CAN-Mehrfachrahmen |
 | `bikefunk/dtc.py` | Fehlercode-Dekodierung und deutsche Beschreibungen |
 | `bikefunk/explorer.py` | Testmodus mit Sicherheitssperre |
+| `bikefunk/capture.py` | CAN-Mitschnitte lesen/schreiben/auswerten |
+| `bikefunk/garage.py` | Fahrzeuge und Diagnose-Verlauf (lokal) |
+| `bikefunk/health.py` | Batteriecheck und CSV-Aufzeichnung |
+| `bikefunk/uds.py` | UDS-Namen (Ablehnungscodes, Kennungen) |
 | `bikefunk/simulator.py` | Simulierter Adapter + Motorrad (Motor, ABS, Cockpit) |
 | `bikefunk/gui.py` | Qt-Oberfläche |
 | `bikefunk/cli.py` | Kommandozeile |

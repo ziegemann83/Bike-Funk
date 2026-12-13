@@ -65,6 +65,26 @@ class Status:
     dtc_count: int
 
 
+@dataclass
+class Monitor:
+    name: str
+    ready: bool
+
+
+@dataclass
+class FreezeFrame:
+    dtc: str
+    description: str
+    readings: list[Reading]
+
+
+_SPARK_CONT = ["Zündaussetzer", "Kraftstoffsystem", "Bauteile"]
+_SPARK = ["Katalysator", "Kat-Heizung", "Tankentlüftung (EVAP)", "Sekundärluft", "Klimaanlage",
+          "Lambdasonde", "Lambdasonden-Heizung", "Abgasrückführung (AGR)"]
+_DIESEL = ["NMHC-Katalysator", "NOx-Nachbehandlung", "–", "Ladedruck", "–",
+           "Abgassensor", "Partikelfilter", "AGR/VVT"]
+
+
 _FRAME = re.compile(r"^([0-9A-F]):([0-9A-F]+)$")
 _LENGTH = re.compile(r"^[0-9A-F]{3}$")
 
@@ -103,9 +123,9 @@ class OBD:
     def is_can(self) -> bool:
         return bool(self.elm.info and self.elm.info.is_can)
 
-    def request(self, mode: int, pid: int | None = None, timeout: float | None = None) -> list[bytes]:
+    def request(self, mode: int, pid: int | None = None, timeout: float | None = None, extra: bytes = b"") -> list[bytes]:
         """Sendet eine OBD-Anfrage und liefert die Nutzdaten (ohne Mode-/PID-Byte) je Antwort."""
-        cmd = f"{mode:02X}" + (f"{pid:02X}" if pid is not None else "")
+        cmd = f"{mode:02X}" + (f"{pid:02X}" if pid is not None else "") + extra.hex().upper()
         msgs = assemble_messages(self.elm.command(cmd, timeout))
         header = bytes([mode + 0x40] + ([pid] if pid is not None else []))
         payloads = [m[len(header):] for m in msgs if m.startswith(header)]
@@ -139,6 +159,48 @@ class OBD:
     def read_status(self) -> Status:
         a = self.request(0x01, 0x01)[0][0]
         return Status(mil_on=bool(a & 0x80), dtc_count=a & 0x7F)
+
+    def read_readiness(self) -> list[Monitor]:
+        """Bereitschaftstests (Readiness): welche Eigendiagnosen seit dem letzten Löschen fertig sind."""
+        data = self.request(0x01, 0x01)[0]
+        b, c, d = data[1], data[2], data[3]
+        out = []
+        for i, name in enumerate(_SPARK_CONT):
+            if b & (1 << i):
+                out.append(Monitor(name, not b & (1 << (i + 4))))
+        names = _DIESEL if b & 0x08 else _SPARK
+        for i, name in enumerate(names):
+            if c & (1 << i) and name != "–":
+                out.append(Monitor(name, not d & (1 << i)))
+        return out
+
+    def read_freeze_frame(self, pids: list[int]) -> FreezeFrame | None:
+        """Freeze Frame (Mode 02): Messwerte im Moment, als der Fehler gespeichert wurde."""
+        try:
+            data = self.request(0x02, 0x02, extra=b"\x00")[0]
+        except NoData:
+            return None
+        if len(data) >= 3 and data[0] == 0x00:  # Rahmennummer mitgesendet
+            data = data[1:]
+        if len(data) < 2 or (data[0] == 0 and data[1] == 0):
+            return None
+        code = decode_dtc(data[0], data[1])
+        readings = []
+        for pid in pids:
+            spec = PIDS.get(pid)
+            if not spec:
+                continue
+            try:
+                raw = self.request(0x02, pid, extra=b"\x00")[0]
+            except NoData:
+                continue
+            if len(raw) > spec.nbytes and raw[0] == 0x00:
+                raw = raw[1:]
+            if len(raw) < spec.nbytes:
+                continue
+            value = spec.decode(raw[: spec.nbytes])
+            readings.append(Reading(pid, spec.name, value, spec.unit, spec.fmt.format(value)))
+        return FreezeFrame(code, describe(code), readings)
 
     def read_dtcs(self, mode: int = 0x03) -> list[DTC]:
         kind = {0x03: "gespeichert", 0x07: "ausstehend", 0x0A: "permanent"}[mode]

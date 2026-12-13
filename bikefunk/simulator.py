@@ -27,6 +27,10 @@ class SimulatorTransport:
         self.stored = [(0x01, 0x30), (0x05, 0x62)]  # P0130, P0562
         self.pending = [(0x01, 0x71)]  # P0171
         self.abs_dtcs = [(0x50, 0x14, 0x31, 0x09)]  # C1014-31, bestätigt + aktuell
+        self.readiness_done = True  # nach dem Löschen sind die Bereitschaftstests "nicht bereit"
+        self.weak_battery = False
+        # Freeze Frame zum ersten gespeicherten Fehler (Mode 02)
+        self.freeze = {0x04: 41, 0x05: 88, 0x0C: 5420, 0x0D: 74, 0x11: 33, 0x42: 11.9}
         self._reset_adapter()
 
     def _reset_adapter(self) -> None:
@@ -59,7 +63,8 @@ class SimulatorTransport:
         rpm = int(s["rpm"] * 4)
         mil = 0x80 if self.stored else 0
         table = {
-            0x01: bytes([mil | len(self.stored), 0x07, 0x65, 0x00]),
+            0x01: bytes([mil | len(self.stored), 0x07 if self.readiness_done else 0x67, 0x65,
+                         0x00 if self.readiness_done else 0x65]),
             0x04: bytes([int(s["load"] * 255 / 100)]),
             0x05: bytes([int(s["coolant"] + 40)]),
             0x0B: bytes([int(35 + s["throttle"] * 0.9)]),
@@ -72,7 +77,7 @@ class SimulatorTransport:
             0x21: (37 if self.stored else 0).to_bytes(2, "big"),
             0x2F: bytes([int(63 * 255 / 100)]),
             0x33: bytes([98]),
-            0x42: int(13800 + 150 * math.sin(s["t"])).to_bytes(2, "big"),
+            0x42: int((11900 if self.weak_battery else 13800) + 150 * math.sin(s["t"])).to_bytes(2, "big"),
             0x46: bytes([21 + 40]),
         }
         if pid in (0x00, 0x20, 0x40):
@@ -101,10 +106,14 @@ class SimulatorTransport:
                 bytes([mode + 0x40]) + bytes(b for c in codes[i : i + 3] for b in c).ljust(6, b"\x00")
                 for i in range(0, len(codes), 3)
             ]
+        if mode == 0x02 and len(req) == 3:
+            data = self._freeze_bytes(req[1])
+            return [data] if data else []
         if mode == 0x0A:
             return []
         if mode == 0x04:
             self.stored, self.pending = [], []
+            self.readiness_done = False
             return [b"\x44"]
         if mode == 0x09 and req[1:] == b"\x02":
             if self.is_can:
@@ -129,6 +138,28 @@ class SimulatorTransport:
             recs = b"".join(bytes(c) + b"\x00\x2f" for c in self.stored)
             return [b"\x59\x02\xff" + recs]
         return [bytes([0x7F, mode, 0x11])]
+
+    def _freeze_bytes(self, pid: int) -> bytes | None:
+        if not self.stored:
+            return None
+        head = bytes([0x42, pid, 0x00])
+        if pid == 0x02:
+            return head + bytes(self.stored[0])
+        f = self.freeze
+        enc = {
+            0x04: lambda v: bytes([int(v * 255 / 100)]),
+            0x05: lambda v: bytes([int(v + 40)]),
+            0x0C: lambda v: int(v * 4).to_bytes(2, "big"),
+            0x0D: lambda v: bytes([int(v)]),
+            0x11: lambda v: bytes([int(v * 255 / 100)]),
+            0x42: lambda v: int(v * 1000).to_bytes(2, "big"),
+        }
+        return head + enc[pid](f[pid]) if pid in f else None
+
+    # --- Fehler einbauen (nur Simulator) -------------------------------------------
+    def inject_fault(self, b1: int, b2: int) -> None:
+        if (b1, b2) not in self.stored:
+            self.stored.append((b1, b2))
 
     def _abs(self, req: bytes) -> list[bytes]:
         sid = req[0]
@@ -208,7 +239,8 @@ class SimulatorTransport:
         elif at == "DPN":
             return "A" + self.protocol
         elif at == "RV":
-            return f"{12.6 + 0.1 * math.sin(self._state()['t']):.1f}V"
+            base = 11.9 if self.weak_battery else 12.6
+            return f"{base + 0.1 * math.sin(self._state()['t']):.1f}V"
         elif at == "I":
             return "ELM327 v1.5 (Simulator)"
         elif at.startswith("SH"):
