@@ -44,6 +44,7 @@ Diagnoseprogramm für Euro-5-Motorräder mit OBD2, z. B. **Voge** (300/500/525/9
 - Verbindung per **USB**, **Bluetooth** (klassisch *und* BLE/Bluetooth 4.0) oder **WLAN**-ELM327
 - Automatische Protokollerkennung: **CAN** (ISO 15765-4) und **K-Line** (ISO 9141 / KWP2000)
 - **Fehlerspeicher**: gespeicherte, ausstehende und permanente Codes mit deutscher Beschreibung
+  (ca. 200 genormte Codes nach SAE J2012 plus Lösungsvorschlag je Fehler; unbekannte zeigen das Teilsystem)
 - **Fehler löschen** (mit Sicherheitsabfrage), **Bericht speichern** als Textdatei
 - **Live-Daten**: Drehzahl, Geschwindigkeit, Drosselklappe, Temperaturen, Spannung, Last, Gemischkorrektur, Lambdasonden-Spannung … (nur die Werte,
   die das Steuergerät meldet)

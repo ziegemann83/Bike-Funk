@@ -35,3 +35,17 @@ def test_new_dtc_descriptions():
     assert "zu hoch" in describe("P0262")
     assert "Lambdasonde 2 Heizung" in describe("P0037")
     assert "ABS" in describe("C0110")
+
+
+def test_dtc_database_is_broad_and_covered():
+    from bikefunk import dtc
+    # deutlich ausgebaute genormte Datenbank
+    assert len(dtc.DESCRIPTIONS) >= 150
+    # jeder beschriebene Code hat auch einen Lösungsvorschlag
+    missing = [k for k in dtc.DESCRIPTIONS if not dtc.solution(k)]
+    assert missing == [], f"ohne Lösung: {missing}"
+    # Stichproben aus neuen Bereichen
+    assert "Luftmassenmesser" in dtc.describe("P0100")
+    assert "AGR" in dtc.describe("P0401")
+    assert dtc.solution("P0455")   # EVAP-Leck
+    assert dtc.solution("P0725") or dtc.solution("P0720")  # Getriebe-Bereich
