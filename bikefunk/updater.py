@@ -8,6 +8,7 @@ Wichtig: Lädt die App **selbst** über urllib herunter. Dadurch setzt macOS
 from __future__ import annotations
 
 import json
+import os
 import re
 import shutil
 import ssl
@@ -135,6 +136,57 @@ def download_and_extract(asset: dict, dest_dir: str | Path | None = None, progre
                 t.extractall(out_dir)
     shutil.rmtree(tmp, ignore_errors=True)
     return out_dir
+
+
+def _is_frozen() -> bool:
+    return bool(getattr(sys, "frozen", False) or hasattr(sys, "_MEIPASS"))
+
+
+def current_macos_bundle() -> Path | None:
+    """Pfad der gerade laufenden .app (nur macOS, nur als gepackte App)."""
+    if sys.platform != "darwin" or not _is_frozen():
+        return None
+    exe = Path(sys.executable).resolve()
+    for p in exe.parents:
+        if p.suffix == ".app":
+            return p
+    return None
+
+
+def find_app(out_dir: str | Path) -> Path | None:
+    hits = list(Path(out_dir).rglob("BikeFunk.app"))
+    return hits[0] if hits else None
+
+
+def install_in_place(out_dir: str | Path) -> Path | None:
+    """Ersetzt auf macOS die laufende App durch die neue – am selben Ort – und
+    gibt deren Pfad zurück. ``None``, wenn kein In-Place-Ersatz möglich ist
+    (dann bleibt der heruntergeladene Ordner wie bisher liegen)."""
+    target = current_macos_bundle()
+    if target is None:
+        return None
+    new_app = find_app(out_dir)
+    if new_app is None or not os.access(target.parent, os.W_OK):
+        return None
+    backup = target.with_name(target.name + ".old")
+    if backup.exists():
+        shutil.rmtree(backup, ignore_errors=True)
+    os.rename(target, backup)  # laufende App: offene Dateien bleiben über den Inode gültig
+    try:
+        shutil.move(str(new_app), str(target))
+    except Exception:
+        if not target.exists():  # zurückrollen
+            os.rename(backup, target)
+        raise
+    shutil.rmtree(backup, ignore_errors=True)
+    return target
+
+
+def relaunch(app_path: str | Path) -> None:
+    """Startet die (ersetzte) App neu, nachdem dieser Prozess beendet ist."""
+    p = str(app_path)
+    if sys.platform == "darwin":
+        subprocess.Popen(["/bin/sh", "-c", f'sleep 1; open -n "{p}"'])
 
 
 def reveal(path: str | Path) -> None:

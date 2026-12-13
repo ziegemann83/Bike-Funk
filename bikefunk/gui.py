@@ -92,6 +92,7 @@ class Worker(QObject):
     update_none = Signal()
     update_error = Signal(str)
     update_downloaded = Signal(str)
+    update_installed = Signal(str)
 
     def __init__(self):
         super().__init__()
@@ -275,7 +276,15 @@ class Worker(QObject):
         try:
             from . import updater
             out = updater.download_and_extract(asset)
-            self.update_downloaded.emit(str(out))
+            installed = None
+            try:
+                installed = updater.install_in_place(out)
+            except Exception:
+                installed = None  # Fallback: Ordner bleibt liegen, Nutzer verschiebt selbst
+            if installed:
+                self.update_installed.emit(str(installed))
+            else:
+                self.update_downloaded.emit(str(out))
         except Exception as exc:
             self.update_error.emit(f"Download fehlgeschlagen: {exc}")
 
@@ -433,6 +442,7 @@ class MainWindow(QMainWindow):
         self.worker.update_none.connect(self._on_update_none)
         self.worker.update_error.connect(self._on_update_error)
         self.worker.update_downloaded.connect(self._on_update_downloaded)
+        self.worker.update_installed.connect(self._on_update_installed)
         self.thread.start()
 
         self.timer = QTimer(self)
@@ -1085,6 +1095,18 @@ class MainWindow(QMainWindow):
             "Sie ist ohne Sperre startklar. Beende BikeFunk und starte die neue "
             "App aus diesem Ordner (die alte kannst du danach löschen).",
         )
+
+    @Slot(str)
+    def _on_update_installed(self, path: str) -> None:
+        from . import updater
+        from PySide6.QtWidgets import QApplication
+        QMessageBox.information(
+            self, "Update installiert",
+            "Das Update wurde installiert. BikeFunk startet jetzt mit der neuen "
+            "Version neu.",
+        )
+        updater.relaunch(path)
+        QApplication.quit()
 
     def _toggle_connection(self) -> None:
         if self.connect_btn.text() == "Trennen":
