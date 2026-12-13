@@ -52,10 +52,64 @@ MODELS: list[ModelInfo] = [
         "CAN auslesbar. Im Testmodus »Steuergeräte suchen« probieren.",
     ),
     ModelInfo(
+        "Honda", "Africa Twin CRF1000L/1100L", "2016+", "Einspritzung",
+        "Honda-Diagnose über CAN am Diagnosestecker.",
+        "Moderne Honda mit CAN-Diagnose. Mit OBD-Adapter meist Fehler/Live-Daten lesbar; "
+        "im Testmodus »Steuergeräte suchen« probieren. Voller Umfang nur mit Honda HDS.",
+    ),
+    ModelInfo(
+        "Honda", "NC700/NC750, CB500F, CBR500R u. a.", "2012+", "Einspritzung",
+        "PGM-FI; je nach Baujahr Blink-Codes oder CAN-Diagnose.",
+        "Vor ca. 2016 oft nur Blink-Codes (Service-Stecker), danach zunehmend CAN. "
+        "OBD2 genormt erst ab Euro-4/5. Blink-Code-Entschlüssler unten nutzen.",
+    ),
+    ModelInfo(
+        "Honda", "ältere Vergaser-Modelle (CB, XL, Africa Twin RD04/07 …)", "bis ~2005", "Vergaser",
+        "Kein Steuergerät, keine Diagnose.",
+        "Vergaser-Hondas haben kein Motorsteuergerät – mit OBD nichts auslesbar. "
+        "Nur manuelle Prüfungen (Vergaser, Zündung, Sensoren mit Multimeter).",
+    ),
+    ModelInfo(
+        "Yamaha", "allgemein (Einspritzer)", "ca. 2006–2019", "Einspritzung",
+        "Eigener Diagnose-Modus im Display (Fehlercodes), kein OBD.",
+        "Viele FI-Yamahas zeigen Codes über den »Diagnostic Mode« des Kombiinstruments "
+        "oder einen Werkstatt-Stecker. Erst Euro-5-Modelle (ab ~2020) sprechen OBD2.",
+    ),
+    ModelInfo(
+        "Suzuki", "allgemein (Einspritzer)", "ca. 2005–2019", "Einspritzung",
+        "»Dealer Mode« über Kupplung – FI-Leuchte blinkt Codes; kein OBD.",
+        "Bei vielen EFI-Suzukis brückt man eine Diagnose-Kupplung, dann blinkt die "
+        "FI-Lampe den Code. Echtes OBD2 erst bei Euro-5-Modellen (ab ~2020).",
+    ),
+    ModelInfo(
+        "Kawasaki", "allgemein (Einspritzer)", "ca. 2008–2019", "Einspritzung",
+        "Werkstatt-Tool (KDS); Euro-5-Modelle OBD2.",
+        "Ältere FI-Kawasakis brauchen das Händler-Tool (KDS). Euro-5-Modelle (ab ~2020) "
+        "sind über den Diagnosestecker per OBD2 auslesbar – im Testmodus probieren.",
+    ),
+    ModelInfo(
+        "KTM / Husqvarna", "allgemein (Einspritzer)", "ca. 2008+", "Einspritzung",
+        "CAN-Diagnose; teils OBD2-kompatibel.",
+        "Diagnose über CAN; voller Umfang nur mit dem Händler-Tool. Fehlercodes/Live-Daten "
+        "oft per OBD-Adapter lesbar – im Testmodus »Steuergeräte suchen«.",
+    ),
+    ModelInfo(
+        "BMW Motorrad", "allgemein", "K-Line bis ~2010, danach CAN", "Einspritzung",
+        "Runder 10-poliger Stecker oder OBD; eigenes BMW-Protokoll.",
+        "Ältere BMW über K-Line (10-poliger Rundstecker), neuere über CAN. Voller Umfang "
+        "nur mit GS-911/BMW-Tool; Basisdaten teils per OBD-Adapter.",
+    ),
+    ModelInfo(
         "Voge", "525 / 300 / 650 (Euro 5)", "ab 2021", "Einspritzung",
         "OBD2 über CAN (ISO 15765-4) am Motorsteuergerät.",
         "Motorsteuergerät spricht normales OBD2 – voll von BikeFunk unterstützt. "
         "ABS ist Bosch mit eigenem Protokoll (nur im Testmodus ansprechbar).",
+    ),
+    ModelInfo(
+        "Allgemein", "jedes Euro-5-Motorrad", "ab 2020", "Einspritzung",
+        "OBD2 über CAN gesetzlich vorgeschrieben.",
+        "Seit Euro 5 muss das Motorsteuergerät genormtes OBD2 können – diese Bikes sind "
+        "von BikeFunk voll unterstützt. Zubehör (ABS, TFT) spricht oft eigene Protokolle.",
     ),
 ]
 
@@ -66,17 +120,24 @@ MODELS: list[ModelInfo] = [
 HONDA_BLINK: dict[int, str] = {
     1: "MAP-Sensor (Saugrohrdruck) – Leitung/Signal",
     2: "MAP-Sensor – Signalbereich",
-    7: "Kühlmitteltemperatur-Sensor (ECT/EOT)",
+    7: "Kühlmitteltemperatur-Sensor (ECT)",
     8: "Drosselklappensensor (TP)",
     9: "Ansauglufttemperatur-Sensor (IAT)",
     11: "Geschwindigkeitssensor (VSS)",
-    12: "Einspritzventil (Zylinder 1)",
-    13: "Einspritzventil (Zylinder 2)",
+    12: "Einspritzventil Zylinder 1",
+    13: "Einspritzventil Zylinder 2",
+    14: "Einspritzventil Zylinder 3",
+    15: "Einspritzventil Zylinder 4",
+    18: "Nockenwellensensor (Cam-Impulsgeber)",
+    19: "Zündimpulsgeber (Kurbelwelle)",
     21: "Lambdasonde (HO2S)",
     23: "Lambdasonden-Heizung",
+    25: "Klopfsensor",
     29: "Leerlaufsteller (IACV)",
-    33: "Motorsteuergerät (ECM/PCM, Speicher)",
-    48: "Lambdasonde / Gemisch zu mager oder fett",
+    33: "Motorsteuergerät (ECM/PCM, E2PROM-Speicher)",
+    34: "Abgasregelklappe/Luftansaugventil (EGCV) – Servo-Spannung",
+    35: "Abgasregelklappe/Luftansaugventil (EGCV) – Servomotor",
+    48: "Lambdasonde – Gemisch zu mager oder fett",
     54: "Schräglagensensor (Bank Angle)",
 }
 

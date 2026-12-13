@@ -128,3 +128,22 @@ Steuergeräte: „antwortet nicht". Übernehmenswert für BikeFunk:
 
 Quellen: Pulse Security (Ducati CAN), Triumph-Tiger-Forum, FXTUL-M4-Produktseite,
 nimbustan CAN-Bus-Guide, Wikipedia „CAN bus".
+
+---
+
+## Honda-PGM-FI-Blink-Codes + Modell-Datenbank erweitert (13.12.2026)
+
+Honda-Blink-Codes gegen das Werkstatthandbuch der CBR954RR (2002) abgeglichen
+(manualslib, Abschnitt „PGM-FI Self-Diagnosis MIL Failure Codes"): bestätigt
+1/2 MAP, 7 ECT, 8 TP, 9 IAT, 11 VSS, 12–15 Einspritzventile, 18 Nockenwelle,
+19 Zündimpuls, 21 Lambdasonde, 23 Lambda-Heizung, 33 E2PROM, 34/35 EGCV.
+Ergänzt (modellübergreifend verbreitet, mit Vorbehalt): 25 Klopfsensor,
+29 IACV, 48 Lambda mager/fett, 54 Schräglagensensor. Lange Blinks = 10, kurze = 1.
+Die genaue Bedeutung variiert je Modell/Baujahr – im Zweifel das modellspezifische
+Handbuch prüfen.
+
+Modell-Datenbank (models.py) auf 14 Einträge erweitert: Honda (Transalp-Reihe,
+Africa Twin, NC/CB/CBR, ältere Vergaser), Yamaha/Suzuki/Kawasaki/KTM/BMW
+(allgemeine Diagnose-Einordnung) und „jedes Euro-5-Motorrad = OBD2". Kernaussage
+überall ehrlich: Vergaser = keine Diagnose, FI vor Euro 5 = meist markeneigene
+Blink-/Werkstatt-Diagnose, Euro 5 (ab 2020) = genormtes OBD2.
