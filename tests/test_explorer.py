@@ -1,0 +1,140 @@
+import pytest
+
+from motodiag.elm327 import ELM327, ELMError
+from motodiag.explorer import (
+    BLOCKED,
+    Ecu,
+    Explorer,
+    UnsafeRequest,
+    check_safe,
+    parse_can_lines,
+)
+from motodiag.obd import OBD
+from motodiag.simulator import ABS, DASH, ENGINE, VIN, SimulatorTransport
+
+
+class Spy(SimulatorTransport):
+    """Simulator, der jeden gesendeten Befehl mitschreibt."""
+
+    def __init__(self, *a, **kw):
+        super().__init__(*a, **kw)
+        self.sent: list[str] = []
+
+    def query(self, cmd, timeout=None):
+        self.sent.append(cmd)
+        return super().query(cmd, timeout)
+
+
+def explorer(protocol="6"):
+    t = Spy(protocol)
+    elm = ELM327(t)
+    elm.initialize()
+    out: list[str] = []
+    return Explorer(elm, out.append), t, out
+
+
+# --- Sicherheitssperre --------------------------------------------------------------
+
+@pytest.mark.parametrize("sid", sorted(BLOCKED))
+def test_blocked_services_rejected(sid):
+    with pytest.raises(UnsafeRequest):
+        check_safe(bytes([sid, 0x01, 0x02]))
+
+
+@pytest.mark.parametrize(
+    "req", ["0100", "03", "0902", "22F190", "22F187F18C", "1902FF", "190A", "3E00", "1A80", "2101", "1800FF00"]
+)
+def test_read_services_allowed(req):
+    check_safe(bytes.fromhex(req))
+
+
+@pytest.mark.parametrize("req", ["1985", "3E01", "22F1", "", "04", "1401FFFF", "2EF19000", "3101FF00"])
+def test_edge_cases_rejected(req):
+    with pytest.raises(UnsafeRequest):
+        check_safe(bytes.fromhex(req))
+
+
+def test_custom_blocked_request_never_reaches_adapter():
+    ex, t, _ = explorer()
+    before = list(t.sent)
+    with pytest.raises(UnsafeRequest):
+        ex.custom(Ecu(ENGINE, ENGINE + 8, ""), "14 FF FF FF")
+    assert t.sent == before
+
+
+def test_whole_session_sends_only_safe_requests():
+    ex, t, _ = explorer()
+    ex.monitor(0.5)
+    for ecu in ex.scan():
+        ex.identify(ecu)
+        ex.read_dtcs(ecu)
+    ex.restore()
+    for cmd in t.sent:
+        if not cmd.startswith("AT"):
+            check_safe(bytes.fromhex(cmd))
+    assert t.stored, "Fehler im Motorsteuergerät dürfen nicht gelöscht worden sein"
+
+
+# --- Parser -------------------------------------------------------------------------
+
+def test_parse_single_and_multiframe_with_headers():
+    lines = [
+        "7E8 02 7E 00 AA AA AA AA AA",
+        "7E8 10 14 62 F1 90 53 49 4D",
+        "7E8 21 56 4F 47 45 35 32 35",
+        "7E8 22 30 30 30 30 30 30 31",
+        "718 03 7F 22 31 AA AA AA AA",
+    ]
+    msgs = parse_can_lines(lines)
+    assert msgs[0x7E8][0] == b"\x7e\x00"
+    assert msgs[0x7E8][1] == b"\x62\xf1\x90" + VIN.encode()
+    assert msgs[0x718] == [b"\x7f\x22\x31"]
+
+
+# --- Ablauf mit Simulator ---------------------------------------------------------------
+
+def test_monitor_reports_ids_and_changing_bytes():
+    ex, _, out = explorer()
+    stats = {s.can_id: s for s in ex.monitor(1)}
+    assert {0x0A0, 0x1A0, 0x2B0, 0x3C0} <= set(stats)
+    assert stats[0x0A0].count == 100
+    assert 7 in stats[0x0A0].changing  # Zähler-Byte
+    assert not stats[0x3C0].changing
+
+
+def test_scan_finds_all_ecus():
+    ex, _, _ = explorer()
+    found = {(e.tx, e.rx) for e in ex.scan()}
+    assert found == {(ENGINE, 0x7E8), (ABS, 0x718), (DASH, 0x728)}
+
+
+def test_identify_and_dtcs_abs():
+    ex, _, _ = explorer()
+    abs_ecu = Ecu(ABS, ABS + 8, "")
+    ident = ex.identify(abs_ecu)
+    assert ident[0xF187] == "„SIM-ABS-0710“"
+    dtcs = ex.read_dtcs(abs_ecu)
+    assert dtcs[0][0] == "C1014-31"
+    assert "bestätigt" in dtcs[0][1]
+
+
+def test_unsupported_dtc_service_falls_back_gracefully():
+    ex, _, out = explorer()
+    assert ex.read_dtcs(Ecu(DASH, DASH + 8, "")) == []
+    assert any("KWP" in line for line in out)
+
+
+def test_obd_works_again_after_restore():
+    ex, t, _ = explorer()
+    ex.scan()
+    ex.identify(Ecu(ABS, ABS + 8, ""))
+    ex.restore()
+    obd = OBD(ex.elm)
+    assert obd.read_vin() == VIN
+    assert len(obd.read_dtcs(0x03)) == 2
+
+
+def test_requires_can():
+    ex, _, _ = explorer("5")
+    with pytest.raises(ELMError, match="CAN"):
+        ex.scan()

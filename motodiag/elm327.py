@@ -95,6 +95,15 @@ class ELM327:
         self.info = AdapterInfo(version, proto, PROTOCOLS.get(proto, f"Protokoll {proto}"))
         return self.info
 
+    def monitor(self, seconds: float) -> list[str]:
+        """Hört passiv auf dem Bus mit (ATMA). Sendet keine Nachrichten an Steuergeräte."""
+        self.log(f"→ ATMA ({seconds:.0f} s mithören)")
+        raw = self.transport.monitor("ATMA", seconds)
+        lines = [ln.strip() for ln in re.split(r"[\r\n]+", raw)]
+        lines = [ln for ln in lines if ln and ln not in ("ATMA", "STOPPED", "BUFFER FULL")]
+        self.log(f"← {len(lines)} Rahmen empfangen")
+        return lines
+
     def battery_voltage(self) -> str:
         """Spannung am Diagnosestecker, gemessen vom Adapter (z. B. '12.6V')."""
         return self.command("ATRV")[0]

@@ -1,8 +1,14 @@
-"""Simulierter ELM327 an einem Euro-5-Motorrad (CAN) – zum Testen ohne Hardware.
+"""Simulierter ELM327 an einem Euro-5-Motorrad – zum Testen ohne Hardware.
 
 Er verhält sich wie ein echter Adapter: gleiche Befehle, gleiches Antwortformat
-(inkl. CAN-Mehrfachrahmen für die FIN), mit gespeicherten Fehlern, die sich
-löschen lassen.
+(CAN-Mehrfachrahmen, Kopfzeilen an/aus, Empfangsfilter). Am simulierten
+CAN-Bus hängen drei Steuergeräte:
+
+    7E0 → 7E8  Motorsteuergerät (OBD2 + UDS)
+    710 → 718  ABS (nur UDS, kein OBD)
+    720 → 728  Cockpit (antwortet kaum)
+
+Alle Kennungen, Nummern und die FIN sind erfunden.
 """
 
 from __future__ import annotations
@@ -11,6 +17,7 @@ import math
 import time
 
 VIN = "SIMVOGE5250000001"  # erfundene Demo-FIN, kein echtes Fahrzeug
+ENGINE, ABS, DASH = 0x7E0, 0x710, 0x720
 
 
 class SimulatorTransport:
@@ -19,17 +26,23 @@ class SimulatorTransport:
         self.t0 = start if start is not None else time.monotonic()
         self.stored = [(0x01, 0x30), (0x05, 0x62)]  # P0130, P0562
         self.pending = [(0x01, 0x71)]  # P0171
-        self.echo = True
-        self.headers = False
-        self.spaces = True
+        self.abs_dtcs = [(0x50, 0x14, 0x31, 0x09)]  # C1014-31, bestätigt + aktuell
+        self._reset_adapter()
+
+    def _reset_adapter(self) -> None:
+        self.echo, self.spaces, self.headers = True, True, False
+        self.header = 0x7DF
+        self.cra: int | None = None
+        self.cm: int | None = None
+        self.cf: int | None = None
 
     @property
     def is_can(self) -> bool:
         return self.protocol in "6789"
 
-    # --- Fahrzustand -------------------------------------------------------
-    def _state(self) -> dict[str, float]:
-        t = time.monotonic() - self.t0
+    # --- Fahrzustand -------------------------------------------------------------
+    def _state(self, t: float | None = None) -> dict[str, float]:
+        t = time.monotonic() - self.t0 if t is None else t
         throttle = max(0.0, math.sin(t / 4)) * 70
         rpm = 1350 + throttle * 110 + 40 * math.sin(t * 3)
         return {
@@ -53,10 +66,10 @@ class SimulatorTransport:
             0x0C: bytes([rpm >> 8, rpm & 0xFF]),
             0x0D: bytes([int(s["speed"])]),
             0x0E: bytes([int((12 + s["throttle"] / 5 + 64) * 2)]),
-            0x0F: bytes([int(28 + 40)]),
+            0x0F: bytes([28 + 40]),
             0x11: bytes([int(s["throttle"] * 255 / 100)]),
             0x1F: int(s["t"]).to_bytes(2, "big"),
-            0x21: (0 if not self.stored else 37).to_bytes(2, "big"),
+            0x21: (37 if self.stored else 0).to_bytes(2, "big"),
             0x2F: bytes([int(63 * 255 / 100)]),
             0x33: bytes([98]),
             0x42: int(13800 + 150 * math.sin(s["t"])).to_bytes(2, "big"),
@@ -68,92 +81,187 @@ class SimulatorTransport:
             for p in supported:
                 if pid < p <= pid + 32:
                     mask |= 1 << (31 - (p - pid - 1))
-            if mask == 0:
-                return None
-            return mask.to_bytes(4, "big")
+            return mask.to_bytes(4, "big") if mask else None
         return table.get(pid)
 
-    # --- Antwortformatierung ------------------------------------------------
+    # --- Steuergeräte --------------------------------------------------------------
+    def _engine(self, req: bytes) -> list[bytes]:
+        mode = req[0]
+        if mode == 0x01 and len(req) == 2:
+            data = self._pid_bytes(req[1])
+            return [] if data is None else [bytes([0x41, req[1]]) + data]
+        if mode in (0x03, 0x07):
+            codes = self.stored if mode == 0x03 else self.pending
+            flat = bytes(b for c in codes for b in c)
+            if self.is_can:
+                return [bytes([mode + 0x40, len(codes)]) + flat]
+            if not codes:  # K-Line: immer 3 Codes je Nachricht, mit 0000 aufgefüllt
+                return [bytes([mode + 0x40]) + bytes(6)]
+            return [
+                bytes([mode + 0x40]) + bytes(b for c in codes[i : i + 3] for b in c).ljust(6, b"\x00")
+                for i in range(0, len(codes), 3)
+            ]
+        if mode == 0x0A:
+            return []
+        if mode == 0x04:
+            self.stored, self.pending = [], []
+            return [b"\x44"]
+        if mode == 0x09 and req[1:] == b"\x02":
+            if self.is_can:
+                return [b"\x49\x02\x01" + VIN.encode()]
+            raw = b"\x00\x00\x00" + VIN.encode()  # K-Line: 5 Nachrichten à 4 Bytes
+            return [bytes([0x49, 0x02, i + 1]) + raw[i * 4 : i * 4 + 4] for i in range(5)]
+        if mode == 0x3E:
+            return [b"\x7e\x00"]
+        if mode == 0x22:
+            dids = {
+                0xF187: b"SIM-ECU-525-01",
+                0xF18A: b"SIMSUPPLIER",
+                0xF18C: b"SN00012345",
+                0xF190: VIN.encode(),
+                0xF191: b"HW-1.3",
+                0xF195: b"SW 2.07.11",
+                0xF197: b"ENGINE",
+            }
+            did = int.from_bytes(req[1:3], "big")
+            return [b"\x62" + req[1:3] + dids[did]] if did in dids else [b"\x7f\x22\x31"]
+        if mode == 0x19 and req[1:2] == b"\x02":
+            recs = b"".join(bytes(c) + b"\x00\x2f" for c in self.stored)
+            return [b"\x59\x02\xff" + recs]
+        return [bytes([0x7F, mode, 0x11])]
+
+    def _abs(self, req: bytes) -> list[bytes]:
+        sid = req[0]
+        if sid == 0x3E:
+            return [b"\x7e\x00"]
+        if sid == 0x22:
+            dids = {0xF187: b"SIM-ABS-0710", 0xF18A: b"SIMBRAKE", 0xF195: b"9.1.2"}
+            did = int.from_bytes(req[1:3], "big")
+            return [b"\x62" + req[1:3] + dids[did]] if did in dids else [b"\x7f\x22\x31"]
+        if sid == 0x19 and req[1:2] == b"\x02":
+            return [b"\x59\x02\xff" + b"".join(bytes(d) for d in self.abs_dtcs)]
+        if sid < 0x10:
+            return []  # ABS spricht kein OBD
+        return [bytes([0x7F, sid, 0x11])]
+
+    def _dash(self, req: bytes) -> list[bytes]:
+        sid = req[0]
+        if sid == 0x3E:
+            return [b"\x7e\x00"]
+        if sid == 0x22 and req[1:3] == b"\xf1\x87":
+            return [b"\x62\xf1\x87DASH-TFT-5"]
+        if sid < 0x10:
+            return []
+        return [bytes([0x7F, sid, 0x11 if sid != 0x22 else 0x31])]
+
+    def _route(self, req: bytes) -> list[tuple[int, bytes]]:
+        ecus = {ENGINE: self._engine, ABS: self._abs, DASH: self._dash}
+        if not self.is_can or self.header == 0x7DF:
+            return [(0x7E8, m) for m in self._engine(req)] if req[0] < 0x10 or not self.is_can else []
+        handler = ecus.get(self.header)
+        return [(self.header + 8, m) for m in handler(req)] if handler else []
+
+    def _accept(self, rx: int) -> bool:
+        if self.cra is not None:
+            return rx == self.cra
+        if self.cm is not None and self.cf is not None:
+            return (rx & self.cm) == (self.cf & self.cm)
+        return True
+
+    # --- Antwortformatierung ---------------------------------------------------------
     def _hex(self, data: bytes) -> str:
         return (" " if self.spaces else "").join(f"{b:02X}" for b in data)
 
-    def _frames(self, data: bytes) -> str:
-        """Formatiert eine Antwort wie ein ELM327 mit ATH0 (CAN-ISO-TP oder K-Line)."""
-        if len(data) <= 7 or not self.is_can:
-            return self._hex(data)
-        out = [f"{len(data):03X}"]
-        out.append("0:" + self._hex(data[:6]))
+    def _format(self, rx: int, data: bytes) -> list[str]:
+        if not self.is_can:
+            return [self._hex(data)]
+        if self.headers:  # wie ELM327 mit ATH1: ID + PCI-Byte, auf 8 Bytes aufgefüllt
+            sep = " " if self.spaces else ""
+            cid = f"{rx:03X}{sep}"
+            if len(data) <= 7:
+                return [cid + self._hex((bytes([len(data)]) + data).ljust(8, b"\xaa"))]
+            out = [cid + self._hex(bytes([0x10 | (len(data) >> 8), len(data) & 0xFF]) + data[:6])]
+            rest, seq = data[6:], 1
+            while rest:
+                out.append(cid + self._hex((bytes([0x20 | (seq % 16)]) + rest[:7]).ljust(8, b"\xaa")))
+                rest, seq = rest[7:], seq + 1
+            return out
+        if len(data) <= 7:
+            return [self._hex(data)]
+        out = [f"{len(data):03X}", "0:" + self._hex(data[:6])]
         rest, seq = data[6:], 1
         while rest:
             out.append(f"{seq % 16:X}:" + self._hex(rest[:7]))
             rest, seq = rest[7:], seq + 1
-        return "\r".join(out)
+        return out
 
-    def _dtc_response(self, mode: int, codes: list[tuple[int, int]]) -> str:
-        flat = bytes(b for c in codes for b in c)
-        if self.is_can:
-            return self._frames(bytes([mode + 0x40, len(codes)]) + flat)
-        # K-Line: immer 3 Codes pro Nachricht, mit 0000 aufgefüllt
-        if not codes:
-            return self._hex(bytes([mode + 0x40, 0, 0, 0, 0, 0, 0]))
-        lines = []
-        for i in range(0, len(codes), 3):
-            chunk = bytes(b for c in codes[i : i + 3] for b in c)
-            lines.append(self._hex(bytes([mode + 0x40]) + chunk.ljust(6, b"\x00")))
-        return "\r".join(lines)
+    def _at(self, at: str) -> str:
+        if at == "Z":
+            self._reset_adapter()
+            return "ELM327 v1.5 (Simulator)"
+        if at in ("E0", "E1"):
+            self.echo = at == "E1"
+        elif at in ("S0", "S1"):
+            self.spaces = at == "S1"
+        elif at in ("H0", "H1"):
+            self.headers = at == "H1"
+        elif at == "DPN":
+            return "A" + self.protocol
+        elif at == "RV":
+            return f"{12.6 + 0.1 * math.sin(self._state()['t']):.1f}V"
+        elif at == "I":
+            return "ELM327 v1.5 (Simulator)"
+        elif at.startswith("SH"):
+            self.header = int(at[2:], 16)
+        elif at.startswith("CRA"):
+            self.cra = int(at[3:], 16) if at[3:] else None
+        elif at.startswith("CM"):
+            self.cm = int(at[2:], 16)
+        elif at.startswith("CF"):
+            self.cf = int(at[2:], 16)
+        elif at == "AR":
+            self.cra = self.cm = self.cf = None
+        return "OK"
 
     def _answer(self, cmd: str) -> str:
         c = cmd.upper().replace(" ", "")
         if c.startswith("AT"):
-            at = c[2:]
-            if at == "Z":
-                self.echo, self.spaces, self.headers = True, True, False
-                return "ELM327 v1.5 (Simulator)"
-            if at in ("E0", "E1"):
-                self.echo = at == "E1"
-                return "OK"
-            if at in ("S0", "S1"):
-                self.spaces = at == "S1"
-                return "OK"
-            if at in ("H0", "H1"):
-                self.headers = at == "H1"
-                return "OK"
-            if at == "DPN":
-                return "A" + self.protocol
-            if at == "RV":
-                return f"{12.6 + 0.1 * math.sin(self._state()['t']):.1f}V"
-            if at == "I":
-                return "ELM327 v1.5 (Simulator)"
-            return "OK"
-
-        if not all(ch in "0123456789ABCDEF" for ch in c) or len(c) % 2:
+            return self._at(c[2:])
+        if not c or not all(ch in "0123456789ABCDEF" for ch in c) or len(c) % 2:
             return "?"
-        mode = int(c[:2], 16)
-        if mode == 0x01 and len(c) == 4:
-            pid = int(c[2:], 16)
-            data = self._pid_bytes(pid)
-            return "NO DATA" if data is None else self._hex(bytes([0x41, pid]) + data)
-        if mode == 0x03:
-            return self._dtc_response(0x03, self.stored)
-        if mode == 0x07:
-            return self._dtc_response(0x07, self.pending)
-        if mode == 0x04:
-            self.stored, self.pending = [], []
-            return "44"
-        if mode == 0x09 and c[2:] == "02":
-            if self.is_can:
-                return self._frames(bytes([0x49, 0x02, 0x01]) + VIN.encode())
-            raw = b"\x00\x00\x00" + VIN.encode()  # 20 Bytes, 5 Nachrichten à 4
-            return "\r".join(
-                self._hex(bytes([0x49, 0x02, i + 1]) + raw[i * 4 : i * 4 + 4]) for i in range(5)
-            )
-        return "NO DATA"
+        replies = [(rx, m) for rx, m in self._route(bytes.fromhex(c)) if self._accept(rx)]
+        if not replies:
+            return "NO DATA"
+        return "\r".join(line for rx, m in replies for line in self._format(rx, m))
 
     def query(self, cmd: str, timeout: float | None = None) -> str:
-        time.sleep(0.01)  # etwas Buslatenz
+        time.sleep(0.002)  # etwas Buslatenz
         echo = cmd + "\r" if self.echo else ""
         prefix = "SEARCHING...\r" if cmd == "0100" else ""
         return f"{echo}{prefix}{self._answer(cmd)}\r\r"
+
+    # --- Mithören ------------------------------------------------------------------------
+    def monitor(self, cmd: str, seconds: float) -> str:
+        """Erzeugt den Busverkehr, den ein echtes Motorrad in ``seconds`` senden würde."""
+        time.sleep(min(seconds, 1.0))
+        start = time.monotonic() - self.t0
+        sep = " " if self.spaces else ""
+        lines = []
+        for i in range(int(seconds * 100)):  # 10-ms-Raster
+            st = self._state(start + i * 0.01)
+            rpm = int(st["rpm"])
+            frames = [(0x0A0, bytes([rpm >> 8, rpm & 0xFF, int(st["throttle"] * 2.55), int(st["coolant"] + 40), 0, 0, 0, i & 0xFF]))]
+            if i % 2 == 0:
+                wheel = int(st["speed"] * 10)
+                frames.append((0x1A0, bytes([wheel >> 8, wheel & 0xFF, wheel >> 8, wheel & 0xFF, 0, 0, 0, 0])))
+            if i % 10 == 0:
+                gear = 0 if st["speed"] < 1 else min(6, 1 + int(st["speed"] / 20))
+                frames.append((0x2B0, bytes([gear, 0x01 if gear == 0 else 0x00, 0, 0, 0, 0, 0, 0])))
+            if i % 100 == 0:
+                frames.append((0x3C0, (12345).to_bytes(4, "big") + bytes(4)))
+            for cid, data in frames:
+                lines.append(f"{cid:03X}{sep}{self._hex(data)}" if self.headers else self._hex(data))
+        return "\r".join(lines) + "\r"
 
     def close(self) -> None:
         pass

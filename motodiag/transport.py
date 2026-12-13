@@ -13,6 +13,7 @@ from typing import Protocol
 
 class Transport(Protocol):
     def query(self, cmd: str, timeout: float | None = None) -> str: ...
+    def monitor(self, cmd: str, seconds: float) -> str: ...
     def close(self) -> None: ...
 
 
@@ -32,6 +33,18 @@ def _read_until_prompt(read_chunk, timeout: float) -> str:
     raise TransportTimeout(f"Keine Antwort vom Adapter innerhalb von {timeout:.0f} s")
 
 
+def _monitor(write, read_chunk, cmd: str, seconds: float) -> str:
+    """Startet einen Dauerbefehl (z. B. ATMA), sammelt ``seconds`` lang und stoppt ihn."""
+    buf = bytearray()
+    write((cmd + "\r").encode("ascii"))
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        buf += read_chunk() or b""
+    write(b"\r")  # jedes Zeichen beendet den Monitor
+    rest = _read_until_prompt(read_chunk, 3.0)
+    return (buf.decode("ascii", errors="replace") + rest).replace(">", "")
+
+
 class SerialTransport:
     """USB-ELM327 oder Bluetooth-ELM327 (klassisch, erscheint als serieller Port)."""
 
@@ -47,6 +60,10 @@ class SerialTransport:
         return _read_until_prompt(
             lambda: self._ser.read(self._ser.in_waiting or 1), timeout or self.timeout
         )
+
+    def monitor(self, cmd: str, seconds: float) -> str:
+        self._ser.reset_input_buffer()
+        return _monitor(self._ser.write, lambda: self._ser.read(self._ser.in_waiting or 1), cmd, seconds)
 
     def close(self) -> None:
         self._ser.close()
@@ -69,6 +86,9 @@ class TcpTransport:
     def query(self, cmd: str, timeout: float | None = None) -> str:
         self._sock.sendall((cmd + "\r").encode("ascii"))
         return _read_until_prompt(self._read, timeout or self.timeout)
+
+    def monitor(self, cmd: str, seconds: float) -> str:
+        return _monitor(self._sock.sendall, self._read, cmd, seconds)
 
     def close(self) -> None:
         self._sock.close()

@@ -17,6 +17,27 @@ Diagnoseprogramm für Euro-5-Motorräder mit OBD2, z. B. **Voge** (300/500/525/9
 - **Simulator** (Demo-Motorrad) zum Ausprobieren ohne Adapter
 - Protokoll der gesamten Adapter-Kommunikation (zur Fehlersuche speicherbar)
 
+## Testmodus (Steuergeräte erkunden, nur lesend)
+
+Für Motorräder ohne öffentliche Doku, z. B. Voge, gibt es den Tab **Testmodus**:
+
+![Testmodus](docs/testmodus.png)
+
+- **CAN mithören:** passiv 10 s mitschneiden. Zeigt jede CAN-ID mit Häufigkeit und welche Bytes sich ändern
+  (am Gasgriff drehen, Gang einlegen … und schauen, was sich bewegt). Sendet nichts.
+- **Steuergeräte suchen:** fragt die Adressen 700–7F7 mit „Tester Present“ und OBD ab und listet,
+  wer antwortet (z. B. Motor, ABS, Cockpit).
+- **Identifikation lesen:** Standard-Kennungen (UDS 22 F18x/F19x, sonst KWP 1A): Teilenummer,
+  Software-Version, Zulieferer, FIN …
+- **Fehlerspeicher lesen:** UDS 19 02 bzw. KWP 18, auch für Steuergeräte ohne OBD, z. B. das ABS.
+- **Eigene Anfrage:** Hex-Bytes an das gewählte Steuergerät senden.
+
+**Sicherheitssperre:** Jede Anfrage läuft durch `check_safe` in `motodiag/explorer.py`. Erlaubt sind nur
+lesende Dienste (OBD 01/02/03/06/07/09/0A, UDS 22/19/3E, KWP 1A/21/18/17). Gesperrt sind unter anderem
+Löschen (04/14), Sitzungswechsel (10), Reset (11), Freischaltung (27), Schreiben (2E/3B/3D),
+Aktortests (2F/30/31) und Flashen (34–37). Danach wird der Adapter automatisch auf OBD zurückgestellt.
+Ergebnisse lassen sich als Text speichern, um sie später auszuwerten.
+
 ## Grenzen
 
 Generisches OBD2 liefert nur die gesetzlich vorgeschriebenen Daten. Herstellerfunktionen wie
@@ -89,6 +110,7 @@ pytest
 | `motodiag/elm327.py` | ELM327-Befehle, Initialisierung, Fehlermeldungen |
 | `motodiag/obd.py` | OBD2-Dienste: Live-Daten, Fehlercodes, FIN, CAN-Mehrfachrahmen |
 | `motodiag/dtc.py` | Fehlercode-Dekodierung und deutsche Beschreibungen |
-| `motodiag/simulator.py` | Simulierter Adapter + Motorrad |
+| `motodiag/explorer.py` | Testmodus mit Sicherheitssperre |
+| `motodiag/simulator.py` | Simulierter Adapter + Motorrad (Motor, ABS, Cockpit) |
 | `motodiag/gui.py` | Qt-Oberfläche |
 | `motodiag/cli.py` | Kommandozeile |

@@ -21,6 +21,7 @@ from PySide6.QtWidgets import (
     QMainWindow,
     QMessageBox,
     QPlainTextEdit,
+    QProgressBar,
     QPushButton,
     QTableWidget,
     QTableWidgetItem,
@@ -31,6 +32,7 @@ from PySide6.QtWidgets import (
 
 from . import __version__
 from .elm327 import ELM327, NoData
+from .explorer import Ecu, Explorer, UnsafeRequest, check_safe
 from .obd import OBD, PIDS
 from .simulator import SimulatorTransport
 from .transport import SerialTransport, TcpTransport, list_serial_ports
@@ -51,6 +53,10 @@ class Worker(QObject):
     dtcs = Signal(list)
     cleared = Signal()
     status = Signal(object)
+    explore_out = Signal(str)
+    explore_ecus = Signal(list)
+    explore_progress = Signal(int, int)
+    explore_done = Signal()
 
     def __init__(self):
         super().__init__()
@@ -132,6 +138,33 @@ class Worker(QObject):
         except Exception as exc:
             self.failed.emit(f"Löschen fehlgeschlagen: {exc}")
 
+    @Slot(dict)
+    def explore(self, job: dict) -> None:
+        """Testmodus-Aufgaben: nur lesende Anfragen, danach wird der Adapter zurückgestellt."""
+        if not self.elm:
+            return
+        ex = Explorer(self.elm, self.explore_out.emit)
+        try:
+            op = job["op"]
+            if op == "monitor":
+                ex.monitor(job.get("seconds", 10))
+            elif op == "scan":
+                self.explore_ecus.emit(ex.scan(progress=self.explore_progress.emit))
+            elif op == "identify":
+                ex.identify(job["ecu"])
+            elif op == "dtcs":
+                ex.read_dtcs(job["ecu"])
+            elif op == "custom":
+                ex.custom(job["ecu"], job["request"])
+        except UnsafeRequest as exc:
+            self.explore_out.emit("GESPERRT: " + str(exc))
+        except Exception as exc:
+            self.explore_out.emit(f"Fehler: {exc}")
+        finally:
+            ex.restore()
+            self.explore_out.emit("")
+            self.explore_done.emit()
+
     @Slot()
     def disconnect_adapter(self) -> None:
         self._shutdown()
@@ -164,6 +197,7 @@ class MainWindow(QMainWindow):
     req_poll = Signal(list)
     req_dtcs = Signal()
     req_clear = Signal()
+    req_explore = Signal(dict)
 
     def __init__(self):
         super().__init__()
@@ -190,6 +224,11 @@ class MainWindow(QMainWindow):
         self.worker.dtcs.connect(self._on_dtcs)
         self.worker.cleared.connect(self._on_cleared)
         self.worker.status.connect(self._show_status)
+        self.req_explore.connect(self.worker.explore)
+        self.worker.explore_out.connect(self._explore_print)
+        self.worker.explore_ecus.connect(self._on_ecus)
+        self.worker.explore_progress.connect(self._on_progress)
+        self.worker.explore_done.connect(self._on_explore_done)
         self.thread.start()
 
         self.timer = QTimer(self)
@@ -203,6 +242,7 @@ class MainWindow(QMainWindow):
         self.tabs.addTab(self._build_overview(), "Übersicht")
         self.tabs.addTab(self._build_live(), "Live-Daten")
         self.tabs.addTab(self._build_dtcs(), "Fehlerspeicher")
+        self.tabs.addTab(self._build_explorer(), "Testmodus")
         self.tabs.addTab(self._build_log(), "Protokoll")
         root.addWidget(self.tabs)
         self.setCentralWidget(central)
@@ -307,6 +347,121 @@ class MainWindow(QMainWindow):
         lay.addWidget(self.dtc_summary)
         return w
 
+    def _build_explorer(self) -> QWidget:
+        w = QWidget()
+        lay = QVBoxLayout(w)
+        info = QLabel(
+            "🔒 Nur lesend: Mithören, Steuergeräte suchen, Identifikation und Fehlerspeicher abfragen. "
+            "Löschen, Schreiben, Aktortests, Freischalten und Flashen sind gesperrt. "
+            "Zündung an, Motor aus (zum Mithören darf er laufen)."
+        )
+        info.setWordWrap(True)
+        info.setObjectName("safe")
+        lay.addWidget(info)
+
+        row1 = QHBoxLayout()
+        self.mon_btn = QPushButton("CAN mithören (10 s)")
+        self.mon_btn.clicked.connect(lambda: self._explore({"op": "monitor", "seconds": 10}))
+        self.scan_btn = QPushButton("Steuergeräte suchen")
+        self.scan_btn.clicked.connect(lambda: self._explore({"op": "scan"}))
+        self.scan_progress = QProgressBar()
+        self.scan_progress.setMaximumWidth(220)
+        self.scan_progress.setVisible(False)
+        for x in (self.mon_btn, self.scan_btn, self.scan_progress):
+            row1.addWidget(x)
+        row1.addStretch()
+        lay.addLayout(row1)
+
+        row2 = QHBoxLayout()
+        self.ecu_box = QComboBox()
+        self.ecu_box.setMinimumWidth(340)
+        self.ecu_box.setPlaceholderText("erst „Steuergeräte suchen“")
+        self.id_btn = QPushButton("Identifikation lesen")
+        self.id_btn.clicked.connect(lambda: self._explore({"op": "identify"}, needs_ecu=True))
+        self.udsdtc_btn = QPushButton("Fehlerspeicher lesen")
+        self.udsdtc_btn.clicked.connect(lambda: self._explore({"op": "dtcs"}, needs_ecu=True))
+        row2.addWidget(QLabel("Steuergerät:"))
+        for x in (self.ecu_box, self.id_btn, self.udsdtc_btn):
+            row2.addWidget(x)
+        row2.addStretch()
+        lay.addLayout(row2)
+
+        row3 = QHBoxLayout()
+        self.req_edit = QLineEdit()
+        self.req_edit.setPlaceholderText("Eigene Anfrage in Hex, z. B. 22 F1 87  (nur lesende Dienste)")
+        self.req_edit.returnPressed.connect(self._send_custom)
+        self.send_btn = QPushButton("Senden")
+        self.send_btn.clicked.connect(self._send_custom)
+        row3.addWidget(self.req_edit)
+        row3.addWidget(self.send_btn)
+        lay.addLayout(row3)
+
+        self.explore_view = QPlainTextEdit()
+        self.explore_view.setReadOnly(True)
+        self.explore_view.setFont(QFont("Menlo" if sys.platform == "darwin" else "Consolas" if sys.platform == "win32" else "Monospace", 11))
+        lay.addWidget(self.explore_view)
+        save = QPushButton("Ergebnisse speichern …")
+        save.clicked.connect(self._save_explore)
+        lay.addWidget(save, alignment=Qt.AlignmentFlag.AlignLeft)
+        self.explore_buttons = [self.mon_btn, self.scan_btn, self.id_btn, self.udsdtc_btn, self.send_btn]
+        return w
+
+    def _explore(self, job: dict, needs_ecu: bool = False) -> None:
+        if needs_ecu:
+            ecu = self.ecu_box.currentData()
+            if ecu is None:
+                QMessageBox.information(self, "Testmodus", "Bitte zuerst „Steuergeräte suchen“.")
+                return
+            job["ecu"] = ecu
+        self._stop_live()
+        for b in self.explore_buttons:
+            b.setEnabled(False)
+        self.explore_view.appendPlainText(f"── {datetime.now():%H:%M:%S} ──")
+        self.req_explore.emit(job)
+
+    def _send_custom(self) -> None:
+        text = self.req_edit.text().strip()
+        if not text:
+            return
+        try:
+            check_safe(bytes.fromhex(text.replace(" ", "")))
+        except ValueError as exc:  # auch UnsafeRequest
+            msg = str(exc) if isinstance(exc, UnsafeRequest) else "Bitte nur Hex-Bytes eingeben, z. B. 22 F1 87"
+            QMessageBox.warning(self, "Testmodus", msg)
+            return
+        self._explore({"op": "custom", "request": text}, needs_ecu=True)
+
+    @Slot(str)
+    def _explore_print(self, text: str) -> None:
+        self.explore_view.appendPlainText(text)
+
+    @Slot(list)
+    def _on_ecus(self, ecus: list) -> None:
+        self.ecu_box.clear()
+        for e in ecus:
+            self.ecu_box.addItem(e.label, e)
+
+    @Slot(int, int)
+    def _on_progress(self, n: int, total: int) -> None:
+        self.scan_progress.setVisible(True)
+        self.scan_progress.setMaximum(total)
+        self.scan_progress.setValue(n)
+
+    @Slot()
+    def _on_explore_done(self) -> None:
+        self.scan_progress.setVisible(False)
+        connected = self.connect_btn.text() == "Trennen"
+        for b in self.explore_buttons:
+            b.setEnabled(connected)
+
+    def _save_explore(self) -> None:
+        path, _ = QFileDialog.getSaveFileName(
+            self, "Ergebnisse speichern", f"testmodus-{datetime.now():%Y%m%d-%H%M}.txt", "Text (*.txt)"
+        )
+        if path:
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(self.explore_view.toPlainText())
+
     def _build_log(self) -> QWidget:
         w = QWidget()
         lay = QVBoxLayout(w)
@@ -357,7 +512,7 @@ class MainWindow(QMainWindow):
             wdg.setEnabled(not on)
         if not on:
             self._port_changed()
-        for b in (self.live_btn, self.read_btn, self.clear_btn):
+        for b in (self.live_btn, self.read_btn, self.clear_btn, *getattr(self, "explore_buttons", [])):
             b.setEnabled(on)
 
     @Slot(dict)
@@ -529,6 +684,7 @@ QLabel#mil { font-size: 18px; font-weight: 600; padding: 14px; border-radius: 8p
 QLabel#mil[state="on"] { background: #fff4e5; color: #b54708; border: 1px solid #f79009; }
 QLabel#mil[state="off"] { background: #ecfdf3; color: #067647; border: 1px solid #75e0a7; }
 QLabel#hint { color: #6b7280; }
+QLabel#safe { background: #eff6ff; border: 1px solid #bfdbfe; border-radius: 8px; padding: 10px; color: #1e3a8a; }
 QFrame#gauge { background: #ffffff; border: 1px solid #e2e5e9; border-radius: 10px; min-width: 190px; }
 QLabel#gaugeTitle { color: #6b7280; font-size: 12px; }
 QLabel#gaugeValue { font-size: 30px; font-weight: 600; color: #111827; }
