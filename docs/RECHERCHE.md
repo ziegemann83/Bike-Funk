@@ -71,3 +71,36 @@
 - https://obdadvisor.com/car-scanner-elm-obd2-review/
 - https://github.com/zexigg/mse6-nk250-toolkit
 - https://2wheelshero.com/en-us/products/xecu-voge-valico-525-dsx-23-24-ecu-racing-remap-including-4-maps
+
+---
+
+## Echte Voge-Messung + Recherche (13.12.2026)
+
+**Erste echte Auslesung einer Voge (via BLE-ELM327, Motor lief):**
+- Protokoll automatisch erkannt: `ATDPN → A6` = ISO 15765-4 **CAN, 11 Bit, 500 kBit/s**.
+- Motorsteuergerät antwortet auf Standard-OBD2 (Adresse 7E8). Live-Daten plausibel:
+  Drehzahl ~1650–1710 U/min, Kühlmittel 25→27 °C, Saugrohrdruck 53 kPa (Leerlauf),
+  Zündung ~13° v. OT, Luftdruck 97 kPa, Spannung 11,1 V (Zündung) → 13,5 V (Motor, lädt).
+- Unterstützte PIDs laut Bitmaske (0100/0120/0140/0160 = BE3EB813 / 80022001 / 00088001 / 00000002):
+  01,03,04,05,06,07,0B,0C,0D,0E,0F,11,13,14,15,1C,1F,20,21,2F,33,4D,51,60,7F.
+  → Gemischkorrektur (06/07) und Lambda-Spannung (14) werden unterstützt, fehlten in der App → ergänzt.
+- 3 gespeicherte Fehler (`43 03 0031 0261 1138`): **P0031** (Lambda-Heizung Spannung zu niedrig,
+  per Freeze-Frame als Auslöser bestätigt), **P0261** (Einspritzventil Zyl. 1 Signal zu niedrig),
+  **P1138** (herstellerspezifisch).
+- **CAN mithören (ATMA) = 0 Rahmen.** Normal: Der OBD-Diagnose-CAN ist Frage-Antwort und sendet
+  im Leerlauf nichts. Der „lebendige" Fahrzeug-CAN liegt bei Motorrädern meist auf einem eigenen Bus,
+  nicht am OBD-Stecker.
+
+**Recherche-Ergebnisse:**
+- **P1138** ist herstellerspezifisch und nicht öffentlich für Loncin/Voge dokumentiert. Bei anderen
+  Herstellern uneinheitlich (Paccar: „Lambdasonden-Heizung – Spannung zu niedrig/Kurzschluss nach Masse";
+  PSA-Diesel: Kraftstoffdruck-Magnetventil; Nissan: Drallklappe). Auffällig: P0031 und P1138 traten
+  zusammen auf und zeigen beide Richtung Lambdasonde-1-Heizung – aber ohne Voge-Unterlagen nicht bestätigt.
+- **Voge-ABS** ist laut Handbuch ein Bosch-System (unter der Batterie), mit eigenem Diagnosestecker.
+  Kein öffentliches Protokoll gefunden. Erreichbarkeit über den OBD-Stecker nur per aktivem
+  „Steuergeräte suchen" (Adressen 700–7F7) testbar, nicht durch Mithören.
+- Hinweis: Manche größeren Voge (500DS/900DSX) nutzen BMW-F-Serie-abgeleitete Technik; die 525 basiert
+  auf Loncin mit Bosch-MSE.
+
+Quellen: Voge 525 DSX Handbuch (vogefrance.fr), Wikipedia „Voge (motorcycle brand)",
+Bosch ADS 525X Guide, diverse P1138-Foreneinträge (markenübergreifend).

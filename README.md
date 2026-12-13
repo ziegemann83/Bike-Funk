@@ -45,7 +45,7 @@ Diagnoseprogramm für Euro-5-Motorräder mit OBD2, z. B. **Voge** (300/500/525/9
 - Automatische Protokollerkennung: **CAN** (ISO 15765-4) und **K-Line** (ISO 9141 / KWP2000)
 - **Fehlerspeicher**: gespeicherte, ausstehende und permanente Codes mit deutscher Beschreibung
 - **Fehler löschen** (mit Sicherheitsabfrage), **Bericht speichern** als Textdatei
-- **Live-Daten**: Drehzahl, Geschwindigkeit, Drosselklappe, Temperaturen, Spannung, Last … (nur die Werte,
+- **Live-Daten**: Drehzahl, Geschwindigkeit, Drosselklappe, Temperaturen, Spannung, Last, Gemischkorrektur, Lambdasonden-Spannung … (nur die Werte,
   die das Steuergerät meldet)
 - Status der Motorkontrollleuchte, FIN, Bordspannung
 - **Simulator** (Demo-Motorrad) zum Ausprobieren ohne Adapter

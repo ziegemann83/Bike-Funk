@@ -70,16 +70,20 @@ class SimulatorTransport:
                          0x00 if self.readiness_done else 0x65]),
             0x04: bytes([int(s["load"] * 255 / 100)]),
             0x05: bytes([int(s["coolant"] + 40)]),
+            0x06: bytes([int(128 + 4 + 6 * math.sin(s["t"]))]),      # Kurzzeit-Gemischkorrektur ~+3 %
+            0x07: bytes([134]),                                       # Langzeit-Gemischkorrektur ~+5 %
             0x0B: bytes([int(35 + s["throttle"] * 0.9)]),
             0x0C: bytes([rpm >> 8, rpm & 0xFF]),
             0x0D: bytes([int(s["speed"])]),
             0x0E: bytes([int((12 + s["throttle"] / 5 + 64) * 2)]),
             0x0F: bytes([28 + 40]),
             0x11: bytes([int(s["throttle"] * 255 / 100)]),
+            0x14: bytes([max(0, min(255, int((0.45 + 0.35 * math.sin(s["t"])) * 200))), 0xFF]),  # Lambda-Spannung
             0x1F: int(s["t"]).to_bytes(2, "big"),
             0x21: (37 if self.stored else 0).to_bytes(2, "big"),
             0x2F: bytes([int(63 * 255 / 100)]),
             0x33: bytes([98]),
+            0x4D: (12 if self.stored else 0).to_bytes(2, "big"),  # Zeit mit MIL an (min)
             0x42: int((11900 if self.weak_battery else 13800) + 150 * math.sin(s["t"])).to_bytes(2, "big"),
             0x46: bytes([21 + 40]),
         }
