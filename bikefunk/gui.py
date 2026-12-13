@@ -5,8 +5,10 @@ from __future__ import annotations
 import sys
 from datetime import datetime
 
-from PySide6.QtCore import QObject, Qt, QThread, QTimer, Signal, Slot
-from PySide6.QtGui import QFont
+from collections import deque
+
+from PySide6.QtCore import QObject, QPointF, Qt, QThread, QTimer, Signal, Slot
+from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import (
     QApplication,
     QComboBox,
@@ -31,6 +33,7 @@ from PySide6.QtWidgets import (
 )
 
 from . import __version__
+from .capture import parse_capture, report
 from .elm327 import ELM327, NoData
 from .explorer import Ecu, Explorer, UnsafeRequest, check_safe
 from .obd import OBD, PIDS
@@ -57,6 +60,7 @@ class Worker(QObject):
     explore_ecus = Signal(list)
     explore_progress = Signal(int, int)
     explore_done = Signal()
+    explore_capture = Signal(object)
 
     def __init__(self):
         super().__init__()
@@ -148,6 +152,8 @@ class Worker(QObject):
             op = job["op"]
             if op == "monitor":
                 ex.monitor(job.get("seconds", 10))
+                if ex.last_capture and ex.last_capture.frames:
+                    self.explore_capture.emit(ex.last_capture)
             elif op == "scan":
                 self.explore_ecus.emit(ex.scan(progress=self.explore_progress.emit))
             elif op == "identify":
@@ -176,6 +182,53 @@ class Worker(QObject):
         self.elm = self.obd = None
 
 
+def _short(v: float) -> str:
+    return f"{v:.0f}" if abs(v) >= 100 or v == int(v) else f"{v:.1f}"
+
+
+class Sparkline(QWidget):
+    """Kleiner Verlauf der letzten Werte (ohne Achsen), mit Min/Max-Beschriftung."""
+
+    def __init__(self, size: int = 90):
+        super().__init__()
+        self.values: deque[float] = deque(maxlen=size)
+        self.setMinimumHeight(38)
+        self.setMaximumHeight(38)
+
+    def add(self, value: float) -> None:
+        self.values.append(value)
+        self.update()
+
+    def paintEvent(self, _event) -> None:
+        if len(self.values) < 2:
+            return
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        w, h = self.width(), self.height()
+        lo, hi = min(self.values), max(self.values)
+        span = (hi - lo) or 1.0
+        step = w / (self.values.maxlen - 1)
+        x0 = w - step * (len(self.values) - 1)
+        pts = [QPointF(x0 + i * step, h - 3 - (v - lo) / span * (h - 6)) for i, v in enumerate(self.values)]
+        line = QPainterPath(pts[0])
+        for pt in pts[1:]:
+            line.lineTo(pt)
+        area = QPainterPath(line)
+        area.lineTo(pts[-1].x(), h)
+        area.lineTo(pts[0].x(), h)
+        area.closeSubpath()
+        p.fillPath(area, QColor(31, 111, 235, 28))
+        p.setPen(QPen(QColor("#1f6feb"), 1.6))
+        p.drawPath(line)
+        p.setPen(QColor("#9ca3af"))
+        f = p.font()
+        f.setPointSize(8)
+        p.setFont(f)
+        p.drawText(2, 10, _short(hi))
+        p.drawText(2, h - 2, _short(lo))
+        p.end()
+
+
 class Gauge(QFrame):
     def __init__(self, name: str, unit: str):
         super().__init__()
@@ -183,12 +236,22 @@ class Gauge(QFrame):
         lay = QVBoxLayout(self)
         title = QLabel(name)
         title.setObjectName("gaugeTitle")
+        row = QHBoxLayout()
         self.value = QLabel("–")
         self.value.setObjectName("gaugeValue")
         unit_lbl = QLabel(unit)
         unit_lbl.setObjectName("gaugeUnit")
-        for w in (title, self.value, unit_lbl):
-            lay.addWidget(w)
+        row.addWidget(self.value)
+        row.addWidget(unit_lbl, alignment=Qt.AlignmentFlag.AlignBottom)
+        row.addStretch()
+        self.spark = Sparkline()
+        lay.addWidget(title)
+        lay.addLayout(row)
+        lay.addWidget(self.spark)
+
+    def show_reading(self, text: str, value: float) -> None:
+        self.value.setText(text)
+        self.spark.add(round(value, 2))
 
 
 class MainWindow(QMainWindow):
@@ -229,6 +292,7 @@ class MainWindow(QMainWindow):
         self.worker.explore_ecus.connect(self._on_ecus)
         self.worker.explore_progress.connect(self._on_progress)
         self.worker.explore_done.connect(self._on_explore_done)
+        self.worker.explore_capture.connect(self._on_capture)
         self.thread.start()
 
         self.timer = QTimer(self)
@@ -370,6 +434,14 @@ class MainWindow(QMainWindow):
         for x in (self.mon_btn, self.scan_btn, self.scan_progress):
             row1.addWidget(x)
         row1.addStretch()
+        self.cap_save_btn = QPushButton("Mitschnitt speichern …")
+        self.cap_save_btn.setEnabled(False)
+        self.cap_save_btn.clicked.connect(self._save_capture)
+        cap_load_btn = QPushButton("Mitschnitt laden …")
+        cap_load_btn.setToolTip("BikeFunk-, candump- oder ELM327-Mitschnitt offline auswerten – auch ohne Adapter")
+        cap_load_btn.clicked.connect(self._load_capture)
+        row1.addWidget(self.cap_save_btn)
+        row1.addWidget(cap_load_btn)
         lay.addLayout(row1)
 
         row2 = QHBoxLayout()
@@ -453,6 +525,44 @@ class MainWindow(QMainWindow):
         connected = self.connect_btn.text() == "Trennen"
         for b in self.explore_buttons:
             b.setEnabled(connected)
+
+    @Slot(object)
+    def _on_capture(self, cap) -> None:
+        self.capture = cap
+        self.cap_save_btn.setEnabled(True)
+
+    def _save_capture(self) -> None:
+        cap = getattr(self, "capture", None)
+        if not cap:
+            return
+        path, _ = QFileDialog.getSaveFileName(
+            self, "Mitschnitt speichern", f"mitschnitt-{datetime.now():%Y%m%d-%H%M}.log", "Mitschnitt (*.log *.txt)"
+        )
+        if path:
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(cap.to_text())
+            self.explore_view.appendPlainText(f"Mitschnitt gespeichert: {path}")
+
+    def _load_capture(self, path: str | None = None) -> None:
+        if not path:
+            path, _ = QFileDialog.getOpenFileName(
+                self, "Mitschnitt laden", "", "Mitschnitte (*.log *.txt *.candump *.asc);;Alle Dateien (*)"
+            )
+        if not path:
+            return
+        try:
+            with open(path, encoding="utf-8", errors="replace") as f:
+                cap = parse_capture(f.read(), path.replace("\\", "/").rsplit("/", 1)[-1])
+        except OSError as exc:
+            QMessageBox.warning(self, "Mitschnitt laden", f"Datei konnte nicht gelesen werden: {exc}")
+            return
+        self.tabs.setCurrentWidget(self.explore_view.parentWidget())
+        self.explore_view.appendPlainText(f"── {datetime.now():%H:%M:%S} · offline ──")
+        for line in report(cap):
+            self.explore_view.appendPlainText(line)
+        self.explore_view.appendPlainText("")
+        if cap.frames:
+            self._on_capture(cap)
 
     def _save_explore(self) -> None:
         path, _ = QFileDialog.getSaveFileName(
@@ -594,7 +704,7 @@ class MainWindow(QMainWindow):
         self.busy = False
         for r in readings:
             if r.pid in self.gauges:
-                self.gauges[r.pid].value.setText(r.text)
+                self.gauges[r.pid].show_reading(r.text, r.value)
 
     # --- Fehlerspeicher -------------------------------------------------------------------
     def _read_dtcs(self) -> None:

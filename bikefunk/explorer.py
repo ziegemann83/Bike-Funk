@@ -9,11 +9,13 @@ abgelehnt, bevor sie den Adapter erreichen. Es gibt keinen Weg daran vorbei:
 from __future__ import annotations
 
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Callable
 
 from .dtc import decode_dtc, describe
+from .capture import BusStat, Capture, analyze, parse_capture, reassemble, report
 from .elm327 import ELM327, ELMError, NoData
+from .uds import DIDS, NRC
 
 
 class UnsafeRequest(ValueError):
@@ -71,41 +73,6 @@ def check_safe(req: bytes) -> None:
 
 # --- Antworten verstehen ------------------------------------------------------------------
 
-NRC = {
-    0x10: "allgemein abgelehnt",
-    0x11: "Dienst nicht unterstützt",
-    0x12: "Unterfunktion nicht unterstützt",
-    0x13: "falsche Länge",
-    0x14: "Antwort zu lang",
-    0x21: "beschäftigt, später wiederholen",
-    0x22: "Bedingungen nicht erfüllt",
-    0x24: "falsche Reihenfolge",
-    0x31: "Wert außerhalb des Bereichs (DID unbekannt)",
-    0x33: "Sicherheitszugriff nötig",
-    0x7E: "in dieser Sitzung nicht unterstützt",
-    0x7F: "Dienst in dieser Sitzung nicht unterstützt",
-}
-
-DIDS = {
-    0xF186: "Aktive Diagnosesitzung",
-    0xF187: "Ersatzteilnummer",
-    0xF188: "Software-Nummer (Hersteller)",
-    0xF189: "Software-Version (Hersteller)",
-    0xF18A: "Zulieferer-Kennung",
-    0xF18B: "Herstelldatum",
-    0xF18C: "Seriennummer",
-    0xF190: "Fahrgestellnummer (FIN)",
-    0xF191: "Hardware-Nummer (Hersteller)",
-    0xF192: "Hardware-Nummer (Zulieferer)",
-    0xF193: "Hardware-Version (Zulieferer)",
-    0xF194: "Software-Nummer (Zulieferer)",
-    0xF195: "Software-Version (Zulieferer)",
-    0xF197: "Systemname",
-    0xF198: "Werkstatt-Code",
-    0xF199: "Programmierdatum",
-    0xF19E: "ODX-Datei",
-}
-
 KNOWN_ECUS = {
     0x7E0: "Motorsteuergerät (OBD-Standard)",
     0x7E1: "Getriebe / 2. Motorsteuergerät (OBD-Standard)",
@@ -117,26 +84,15 @@ def parse_can_lines(lines: list[str], id_len: int = 3) -> dict[int, list[bytes]]
 
     Ergebnis: {CAN-ID: [Nachricht, …]}
     """
-    out: dict[int, list[bytes]] = {}
-    pending: dict[int, tuple[int, bytearray]] = {}
+    pairs = []
     for raw in lines:
         ln = raw.replace(" ", "").upper()
         if len(ln) <= id_len or not all(c in "0123456789ABCDEF" for c in ln) or (len(ln) - id_len) % 2:
             continue
-        can_id = int(ln[:id_len], 16)
-        data = bytes.fromhex(ln[id_len:])
-        kind = data[0] >> 4
-        if kind == 0:  # Einzelrahmen
-            out.setdefault(can_id, []).append(data[1 : 1 + (data[0] & 0xF)])
-        elif kind == 1 and len(data) >= 2:  # Erster Rahmen
-            length = ((data[0] & 0xF) << 8) | data[1]
-            pending[can_id] = (length, bytearray(data[2:]))
-        elif kind == 2 and can_id in pending:  # Folgerahmen
-            length, buf = pending[can_id]
-            buf += data[1:]
-            if len(buf) >= length:
-                out.setdefault(can_id, []).append(bytes(buf[:length]))
-                del pending[can_id]
+        pairs.append((int(ln[:id_len], 16), bytes.fromhex(ln[id_len:])))
+    out: dict[int, list[bytes]] = {}
+    for can_id, msg in reassemble(pairs):
+        out.setdefault(can_id, []).append(msg)
     return out
 
 
@@ -182,15 +138,6 @@ class Ecu:
         return f"{self.tx:03X} → {self.rx:03X}  {name}"
 
 
-@dataclass
-class BusStat:
-    can_id: int
-    count: int = 0
-    first: bytes = b""
-    last: bytes = b""
-    changing: set[int] = field(default_factory=set)
-
-
 # --- Explorer ------------------------------------------------------------------------------
 
 class Explorer:
@@ -198,6 +145,7 @@ class Explorer:
         self.elm = elm
         self.out = out or (lambda _s: None)
         self._prepared = False
+        self.last_capture: Capture | None = None
 
     @property
     def id_len(self) -> int:
@@ -250,29 +198,15 @@ class Explorer:
         self.prepare()
         self.out(f"Höre {seconds:.0f} s auf dem CAN-Bus mit (passiv, es wird nichts gesendet) …")
         lines = self.elm.monitor(seconds)
-        stats: dict[int, BusStat] = {}
-        n = self.id_len
-        for ln in lines:
-            ln = ln.replace(" ", "").upper()
-            if len(ln) <= n or not all(c in "0123456789ABCDEF" for c in ln) or (len(ln) - n) % 2:
-                continue
-            cid, data = int(ln[:n], 16), bytes.fromhex(ln[n:])
-            s = stats.setdefault(cid, BusStat(cid, first=data))
-            s.count += 1
-            if s.last:
-                s.changing |= {i for i in range(min(len(data), len(s.last))) if data[i] != s.last[i]}
-            s.last = data
-        result = sorted(stats.values(), key=lambda s: s.can_id)
-        if not result:
+        cap = parse_capture("\n".join(lines), "Live-Mitschnitt")
+        cap.duration = seconds
+        self.last_capture = cap
+        if not cap.frames:
             self.out("Kein Verkehr empfangen. Zündung an? Manche Motorräder senden erst bei laufendem Motor.")
-        else:
-            self.out(f"{len(result)} CAN-IDs gesehen:")
-            self.out("  ID    Anzahl   Hz     letzte Daten              sich ändernde Bytes")
-            for s in result:
-                changing = ",".join(str(i) for i in sorted(s.changing)) or "–"
-                self.out(f"  {s.can_id:03X}  {s.count:7d}  {s.count / seconds:5.1f}   "
-                         f"{s.last.hex(' ').upper():25}  {changing}")
-        return result
+            return []
+        for line in report(cap)[1:]:
+            self.out(line)
+        return analyze(cap)
 
     # --- 2. Steuergeräte suchen ------------------------------------------------------------
     def scan(self, start: int = 0x700, end: int = 0x7F7, progress: Callable[[int, int], None] | None = None) -> list[Ecu]:
