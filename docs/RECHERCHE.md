@@ -104,3 +104,27 @@
 
 Quellen: Voge 525 DSX Handbuch (vogefrance.fr), Wikipedia „Voge (motorcycle brand)",
 Bosch ADS 525X Guide, diverse P1138-Foreneinträge (markenübergreifend).
+
+---
+
+## Steuergeräte-Recherche + K-Line-Studio-Orientierung (13.12.2026)
+
+**Motorrad-Steuergeräte & Adressen:** Nur die OBD-Adressen 0x7E0–0x7E7 (Anfrage) /
+0x7E8–0x7EF (Antwort) und 0x7DF (Broadcast) sind genormt. Alles Weitere (ABS, Cockpit,
+Wegfahrsperre, IMU/Schräglage, TPMS, Quickshifter) ist herstellerabhängig – teils auf
+eigenen Bussen, die nicht am OBD-Stecker liegen. Beispiele aus Foren: Triumph-Immobilizer
+auf ID 0x591, ABS auf 0xD0 – also außerhalb des OBD-Bereichs. Konsequenz: BikeFunk benennt
+die bekannten Adressen (mit „häufig"-Hinweis) und findet per aktiver Suche alles, was im
+Bereich 0x700–0x7F7 antwortet; einen markenübergreifenden festen Adressplan gibt es nicht.
+
+**K-Line Studio als Vorbild (Avalonia/.NET-App des Nutzers):** Zeigt einen klassischen
+**Auto-Scan** im VAG-Stil – je Steuergerät Nummer + Name (z. B. „01 Motorelektronik",
+„03 ABS/ESP", „17 Kombiinstrument"), Teilenummer, Protokoll, Codierung, und je Fehler:
+Code + Klartext + Fehlerart + sporadisch-Kennzeichnung + **Lösungsvorschlag**. Fehlende
+Steuergeräte: „antwortet nicht". Übernehmenswert für BikeFunk:
+1. Testmodus-Ergebnis als Auto-Scan darstellen (Steuergerät → Antwort/Fehler, sonst „antwortet nicht").
+2. **Lösungsvorschlag** je Fehlercode ergänzen (kurzer Reparaturhinweis).
+3. Begriffe angleichen: „Steuergeräte", „gespeichert/sporadisch", „Codierung", „Lösungsvorschlag".
+
+Quellen: Pulse Security (Ducati CAN), Triumph-Tiger-Forum, FXTUL-M4-Produktseite,
+nimbustan CAN-Bus-Guide, Wikipedia „CAN bus".

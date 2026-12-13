@@ -73,6 +73,10 @@ class Worker(QObject):
     extras = Signal(dict)
     battery = Signal(object)
     ble_found = Signal(list)
+    update_available = Signal(dict)
+    update_none = Signal()
+    update_error = Signal(str)
+    update_downloaded = Signal(str)
 
     def __init__(self):
         super().__init__()
@@ -233,6 +237,30 @@ class Worker(QObject):
             self.explore_out.emit("")
             self.explore_done.emit()
 
+    @Slot(bool)
+    def check_update(self, quiet: bool = False) -> None:
+        """Prüft im Hintergrund, ob eine neuere Version vorliegt."""
+        try:
+            from . import updater
+            info = updater.check()
+            if info:
+                self.update_available.emit(info)
+            elif not quiet:
+                self.update_none.emit()
+        except Exception as exc:
+            if not quiet:
+                self.update_error.emit(str(exc))
+
+    @Slot(dict)
+    def download_update(self, asset: dict) -> None:
+        """Lädt und entpackt das Update (ohne Quarantäne)."""
+        try:
+            from . import updater
+            out = updater.download_and_extract(asset)
+            self.update_downloaded.emit(str(out))
+        except Exception as exc:
+            self.update_error.emit(f"Download fehlgeschlagen: {exc}")
+
     @Slot()
     def scan_ble(self) -> None:
         """Sucht BLE-Adapter in der Umgebung (läuft im Worker-Thread)."""
@@ -335,11 +363,13 @@ class MainWindow(QMainWindow):
     req_battery = Signal()
     req_sim = Signal(str)
     req_ble_scan = Signal()
+    req_update_check = Signal(bool)
+    req_update_download = Signal(dict)
 
     def __init__(self):
         super().__init__()
         self.setWindowTitle(f"BikeFunk {__version__} – OBD2")
-        self.resize(1000, 680)
+        self.resize(1120, 760)
         self.supported: list[int] = []
         self.gauges: dict[int, Gauge] = {}
         self.polling = False
@@ -379,6 +409,12 @@ class MainWindow(QMainWindow):
         self.req_sim.connect(self.worker.sim_action)
         self.req_ble_scan.connect(self.worker.scan_ble)
         self.worker.ble_found.connect(self._on_ble_found)
+        self.req_update_check.connect(self.worker.check_update)
+        self.req_update_download.connect(self.worker.download_update)
+        self.worker.update_available.connect(self._on_update_available)
+        self.worker.update_none.connect(self._on_update_none)
+        self.worker.update_error.connect(self._on_update_error)
+        self.worker.update_downloaded.connect(self._on_update_downloaded)
         self.thread.start()
 
         self.timer = QTimer(self)
@@ -399,6 +435,9 @@ class MainWindow(QMainWindow):
         self.setCentralWidget(central)
         self._set_connected(False)
         self._refresh_ports()
+        self._build_menu()
+        # Leiser Update-Check kurz nach dem Start (stört nicht, meldet nur bei neuer Version).
+        QTimer.singleShot(2500, lambda: self.req_update_check.emit(True))
 
     # --- Aufbau ----------------------------------------------------------------
     def _build_connection_bar(self) -> QHBoxLayout:
@@ -905,6 +944,72 @@ class MainWindow(QMainWindow):
         self._append_log(f"Bluetooth-Suche fertig: {len(devices)} Gerät(e).")
         self._port_changed()
 
+    # --- Menü & Updates ----------------------------------------------------------
+    def _build_menu(self) -> None:
+        bar = self.menuBar()
+        hilfe = bar.addMenu("Hilfe")
+        act_update = hilfe.addAction("Nach Updates suchen …")
+        act_update.triggered.connect(lambda: self.req_update_check.emit(False))
+        act_about = hilfe.addAction("Über BikeFunk")
+        act_about.triggered.connect(self._show_about)
+
+    def _show_about(self) -> None:
+        QMessageBox.information(
+            self, "Über BikeFunk",
+            f"BikeFunk {__version__}\n\nOBD2-Diagnose fürs Motorrad (Voge & Co.)\n"
+            "über ELM327 – USB, Bluetooth (klassisch & BLE) oder WLAN.\n\n"
+            "Läuft auf macOS, Windows und Linux. MIT-Lizenz.",
+        )
+
+    @Slot(dict)
+    def _on_update_available(self, info: dict) -> None:
+        from . import updater
+        notes = info.get("notes", "")
+        if len(notes) > 400:
+            notes = notes[:400] + " …"
+        box = QMessageBox(self)
+        box.setWindowTitle("Update verfügbar")
+        box.setIcon(QMessageBox.Icon.Information)
+        box.setText(f"Neue Version <b>{info['version']}</b> ist verfügbar "
+                    f"(installiert: {__version__}).")
+        if notes:
+            box.setInformativeText(notes)
+        asset = updater.asset_for_platform(info.get("assets", []))
+        dl = box.addButton("Herunterladen", QMessageBox.ButtonRole.AcceptRole) if asset else None
+        page = box.addButton("Zur Download-Seite", QMessageBox.ButtonRole.ActionRole)
+        box.addButton("Später", QMessageBox.ButtonRole.RejectRole)
+        box.exec()
+        clicked = box.clickedButton()
+        if dl is not None and clicked is dl:
+            self.status_lbl.setText(f"Update {info['version']} wird geladen …")
+            self._append_log(f"Update {info['version']} wird heruntergeladen …")
+            self.req_update_download.emit(asset)
+        elif clicked is page:
+            import webbrowser
+            webbrowser.open(info.get("url", f"https://github.com/{updater.REPO}/releases/latest"))
+
+    @Slot()
+    def _on_update_none(self) -> None:
+        QMessageBox.information(self, "Kein Update",
+                               f"BikeFunk {__version__} ist bereits aktuell.")
+
+    @Slot(str)
+    def _on_update_error(self, msg: str) -> None:
+        self._append_log(f"Update-Prüfung: {msg}")
+        QMessageBox.warning(self, "Update", f"Update-Prüfung nicht möglich:\n{msg}")
+
+    @Slot(str)
+    def _on_update_downloaded(self, path: str) -> None:
+        from . import updater
+        self.status_lbl.setText("Update heruntergeladen")
+        updater.reveal(path)
+        QMessageBox.information(
+            self, "Update heruntergeladen",
+            f"Die neue Version liegt hier:\n{path}\n\n"
+            "Sie ist ohne Sperre startklar. Beende BikeFunk und starte die neue "
+            "App aus diesem Ordner (die alte kannst du danach löschen).",
+        )
+
     def _toggle_connection(self) -> None:
         if self.connect_btn.text() == "Trennen":
             self._stop_live()
@@ -1173,28 +1278,49 @@ class MainWindow(QMainWindow):
 
 
 STYLE = """
-QWidget { font-size: 13px; }
-QPushButton { padding: 6px 14px; border-radius: 6px; border: 1px solid #c8ccd2; background: #f6f7f9; }
-QPushButton:hover { background: #eceef2; }
-QPushButton:disabled { color: #a0a4aa; }
-QPushButton#primary { background: #1f6feb; color: white; border-color: #1f6feb; font-weight: 600; }
+QMainWindow, QWidget { font-size: 14px; color: #1f2430; }
+QMainWindow { background: #f3f4f6; }
+QMenuBar { background: #f3f4f6; }
+QTabWidget::pane { border: 1px solid #d7dbe0; border-radius: 8px; top: -1px; background: #ffffff; }
+QTabBar::tab { padding: 9px 18px; margin-right: 2px; font-size: 14px; color: #4b5563;
+               background: #e7e9ee; border: 1px solid #d7dbe0; border-bottom: none;
+               border-top-left-radius: 7px; border-top-right-radius: 7px; }
+QTabBar::tab:selected { color: #0b1324; font-weight: 700; background: #ffffff; }
+QTabBar::tab:hover { color: #0b1324; }
+QPushButton { padding: 7px 16px; border-radius: 7px; border: 1px solid #c3c8cf; background: #ffffff; }
+QPushButton:hover { background: #eef1f5; }
+QPushButton:disabled { color: #a0a4aa; background: #f1f2f4; }
+QPushButton#primary { background: #1f6feb; color: white; border-color: #1b60cc; font-weight: 700; }
+QPushButton#primary:hover { background: #1a63d6; }
 QPushButton#danger { color: #b42318; }
-QLabel#status { color: #6b7280; }
-QLabel#status[ok="true"] { color: #15803d; font-weight: 600; }
-QLabel#mil { font-size: 18px; font-weight: 600; padding: 14px; border-radius: 8px; background: #eef0f3; }
+QComboBox, QLineEdit { padding: 6px 10px; border: 1px solid #c3c8cf; border-radius: 7px;
+                       background: #ffffff; min-height: 22px; }
+QComboBox:focus, QLineEdit:focus { border-color: #1f6feb; }
+QLabel#status { color: #6b7280; font-size: 14px; }
+QLabel#status[ok="true"] { color: #15803d; font-weight: 700; }
+QLabel#mil { font-size: 20px; font-weight: 700; padding: 16px; border-radius: 10px; background: #eef0f3; }
 QLabel#mil[state="on"] { background: #fff4e5; color: #b54708; border: 1px solid #f79009; }
 QLabel#mil[state="off"] { background: #ecfdf3; color: #067647; border: 1px solid #75e0a7; }
-QLabel#hint { color: #6b7280; }
-QLabel#verdict[level="ok"] { color: #067647; font-weight: 600; }
-QLabel#verdict[level="warn"] { color: #b54708; font-weight: 600; }
-QLabel#verdict[level="bad"] { color: #b42318; font-weight: 600; }
-QGroupBox { font-weight: 600; border: 1px solid #e2e5e9; border-radius: 8px; margin-top: 10px; padding: 10px 8px 8px 8px; }
-QGroupBox::title { subcontrol-origin: margin; left: 10px; padding: 0 4px; }
-QLabel#safe { background: #eff6ff; border: 1px solid #bfdbfe; border-radius: 8px; padding: 10px; color: #1e3a8a; }
-QFrame#gauge { background: #ffffff; border: 1px solid #e2e5e9; border-radius: 10px; min-width: 190px; }
-QLabel#gaugeTitle { color: #6b7280; font-size: 12px; }
-QLabel#gaugeValue { font-size: 30px; font-weight: 600; color: #111827; }
-QLabel#gaugeUnit { color: #6b7280; }
+QLabel#hint { color: #6b7280; font-size: 13px; }
+QLabel#verdict[level="ok"] { color: #067647; font-weight: 700; }
+QLabel#verdict[level="warn"] { color: #b54708; font-weight: 700; }
+QLabel#verdict[level="bad"] { color: #b42318; font-weight: 700; }
+QGroupBox { font-weight: 700; font-size: 14px; border: 1px solid #d7dbe0; border-radius: 10px;
+            margin-top: 12px; padding: 12px 10px 10px 10px; background: #ffffff; }
+QGroupBox::title { subcontrol-origin: margin; left: 12px; padding: 0 5px; color: #374151; }
+QLabel#safe { background: #eff6ff; border: 1px solid #bfdbfe; border-radius: 8px; padding: 12px; color: #1e3a8a; }
+QFrame#gauge { background: #ffffff; border: 1px solid #d7dbe0; border-radius: 12px; min-width: 200px; }
+QLabel#gaugeTitle { color: #6b7280; font-size: 13px; }
+QLabel#gaugeValue { font-size: 36px; font-weight: 700; color: #0b1324; }
+QLabel#gaugeUnit { color: #6b7280; font-size: 13px; }
+QTableWidget, QTableView { gridline-color: #e5e7eb; background: #ffffff; alternate-background-color: #f8fafc;
+                           selection-background-color: #dbeafe; selection-color: #0b1324; }
+QHeaderView::section { background: #eef1f5; padding: 6px 8px; border: none;
+                       border-bottom: 1px solid #d7dbe0; font-weight: 700; color: #374151; }
+QListWidget { background: #ffffff; border: 1px solid #d7dbe0; border-radius: 8px; }
+QListWidget::item { padding: 5px 6px; }
+QListWidget::item:selected { background: #dbeafe; color: #0b1324; }
+QTextEdit, QPlainTextEdit { border: 1px solid #d7dbe0; border-radius: 8px; background: #ffffff; }
 """
 
 
@@ -1202,6 +1328,9 @@ def main() -> int:
     app = QApplication(sys.argv)
     app.setApplicationName("BikeFunk")
     app.setStyle("Fusion")
+    base = app.font()
+    base.setPointSize(max(base.pointSize(), 13))
+    app.setFont(base)
     app.setStyleSheet(STYLE)
     win = MainWindow()
     win.show()

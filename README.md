@@ -48,6 +48,8 @@ Diagnoseprogramm für Euro-5-Motorräder mit OBD2, z. B. **Voge** (300/500/525/9
 - **Live-Daten**: Drehzahl, Geschwindigkeit, Drosselklappe, Temperaturen, Spannung, Last, Gemischkorrektur, Lambdasonden-Spannung … (nur die Werte,
   die das Steuergerät meldet)
 - Status der Motorkontrollleuchte, FIN, Bordspannung
+- **Automatische Update-Suche** (Menü „Hilfe → Nach Updates suchen"): lädt die neue Version
+  selbst herunter – ohne macOS-Sperre, also ohne `xattr`-Schritt
 - **Simulator** (Demo-Motorrad) zum Ausprobieren ohne Adapter
 - Protokoll der gesamten Adapter-Kommunikation (zur Fehlersuche speicherbar)
 

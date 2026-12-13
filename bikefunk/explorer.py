@@ -88,9 +88,27 @@ def check_safe(req: bytes) -> None:
 
 # --- Antworten verstehen ------------------------------------------------------------------
 
+# Bekannte Diagnose-Adressen (Sende-ID → Bezeichnung).
+# 0x7E0–0x7E7 sind die genormten physischen OBD-Adressen; die restlichen 7xx
+# sind bei Motorrädern herstellerabhängig – die Bezeichnungen mit „häufig" sind
+# verbreitete Konventionen, aber nicht garantiert. Die aktive Suche findet
+# jedes Gerät, das antwortet; der Name ist nur eine Einordnungshilfe.
 KNOWN_ECUS = {
     0x7E0: "Motorsteuergerät (OBD-Standard)",
     0x7E1: "Getriebe / 2. Motorsteuergerät (OBD-Standard)",
+    0x7E2: "Steuergerät (OBD-Adresse 3)",
+    0x7E3: "Steuergerät (OBD-Adresse 4)",
+    0x7E4: "Steuergerät (OBD-Adresse 5)",
+    0x7E5: "Steuergerät (OBD-Adresse 6)",
+    0x7E6: "Steuergerät (OBD-Adresse 7)",
+    0x7E7: "Steuergerät (OBD-Adresse 8)",
+    0x700: "Steuergerät (häufig: Gateway/Diagnose)",
+    0x710: "ABS-Steuergerät (häufige Adresse)",
+    0x720: "Kombiinstrument / Cockpit (häufige Adresse)",
+    0x730: "Wegfahrsperre / Immobilizer (häufige Adresse)",
+    0x740: "Reifendruck (TPMS) / Zusatzmodul (häufige Adresse)",
+    0x750: "IMU / Schräglagensensor (häufige Adresse)",
+    0x760: "Quickshifter / Schaltassistent (häufige Adresse)",
 }
 
 
