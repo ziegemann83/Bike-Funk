@@ -2,13 +2,25 @@
 
 from __future__ import annotations
 
+import os
 import sys
 from datetime import datetime
 
 from collections import deque
 
 from PySide6.QtCore import QObject, QPointF, Qt, QThread, QTimer, Signal, Slot
-from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen
+from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPainterPath, QPen
+
+
+def _asset(name: str) -> str:
+    """Pfad zu einer mitgelieferten Datei – funktioniert im Dev-Betrieb und in der
+    gepackten App (PyInstaller legt Daten unter sys._MEIPASS ab)."""
+    base = getattr(sys, "_MEIPASS", None)
+    if base:
+        p = os.path.join(base, "assets", name)
+        if os.path.exists(p):
+            return p
+    return os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "assets", name)
 from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
@@ -1402,6 +1414,9 @@ def main() -> int:
     base.setPointSize(max(base.pointSize(), 13))
     app.setFont(base)
     app.setStyleSheet(STYLE)
+    icon_path = _asset("icon.png")
+    if os.path.exists(icon_path):
+        app.setWindowIcon(QIcon(icon_path))
     win = MainWindow()
     win.show()
     return app.exec()

@@ -1,0 +1,4 @@
+Das App-Icon (assets/icon.svg, icon.png, icon.icns, icon.ico) enthält die
+Motorrad-Silhouette aus Font Awesome Free 6.7.2 (https://fontawesome.com).
+Icons: CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/).
+Copyright 2024 Fonticons, Inc. Hintergrund und Komposition: BikeFunk.

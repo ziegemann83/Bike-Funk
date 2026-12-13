@@ -26,6 +26,20 @@ _API = f"https://api.github.com/repos/{REPO}/releases/latest"
 _HEADERS = {"User-Agent": "BikeFunk-Updater", "Accept": "application/vnd.github+json"}
 
 
+def _ssl_context() -> ssl.SSLContext:
+    """SSL-Kontext mit gültigem CA-Speicher.
+
+    Die in die App gepackte Python-Umgebung bringt keine System-Zertifikate mit
+    (macOS meldet sonst CERTIFICATE_VERIFY_FAILED). certifi liefert einen
+    aktuellen CA-Speicher; fehlt es, fällt es auf den Standard zurück.
+    """
+    try:
+        import certifi
+        return ssl.create_default_context(cafile=certifi.where())
+    except Exception:
+        return ssl.create_default_context()
+
+
 def parse_version(tag: str) -> tuple[int, ...]:
     """'v0.1.3' -> (0, 1, 3). Robust gegen Präfixe und fehlende Teile."""
     nums = re.findall(r"\d+", tag or "")
@@ -55,7 +69,7 @@ def asset_for_platform(assets: list[dict]) -> dict | None:
 
 def fetch_latest(timeout: float = 10.0) -> dict:
     req = urllib.request.Request(_API, headers=_HEADERS)
-    ctx = ssl.create_default_context()
+    ctx = _ssl_context()
     with urllib.request.urlopen(req, timeout=timeout, context=ctx) as resp:
         data = json.load(resp)
     assets = [
@@ -97,7 +111,7 @@ def download_and_extract(asset: dict, dest_dir: str | Path | None = None, progre
     tmp = Path(tempfile.mkdtemp(prefix="bikefunk-update-"))
     archive = tmp / label
     req = urllib.request.Request(asset["url"], headers=_HEADERS)
-    ctx = ssl.create_default_context()
+    ctx = _ssl_context()
     with urllib.request.urlopen(req, timeout=120, context=ctx) as resp, open(archive, "wb") as f:
         total = int(resp.headers.get("Content-Length", 0))
         read = 0

@@ -6,6 +6,7 @@
 
 Voraussetzung: pip install pyinstaller
 """
+import os
 import plistlib
 import re
 import subprocess
@@ -14,14 +15,24 @@ from pathlib import Path
 
 import PyInstaller.__main__
 
-PyInstaller.__main__.run([
+# Icon je Plattform (macOS .icns, Windows .ico).
+_icon = {"darwin": "assets/icon.icns", "win32": "assets/icon.ico"}.get(sys.platform)
+
+args = [
     "bikefunk_app.py",
     "--name=BikeFunk",
     "--windowed",
     "--noconfirm",
     "--collect-submodules=serial.tools",
     "--collect-submodules=bleak",
-])
+    "--collect-data=certifi",  # CA-Zertifikate mitnehmen (sonst SSL-Fehler beim Update)
+    # Fenster-/Dock-Icon zur Laufzeit (QIcon lädt das PNG)
+    f"--add-data=assets/icon.png{os.pathsep}assets",
+]
+if _icon and Path(_icon).exists():
+    args.append(f"--icon={_icon}")
+
+PyInstaller.__main__.run(args)
 
 # macOS: Bluetooth-Nutzungshinweis in die Info.plist schreiben, sonst verweigert
 # das System den BLE-Zugriff der App (stiller Abbruch beim ersten Scan).

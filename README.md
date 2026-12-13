@@ -54,7 +54,7 @@ Diagnoseprogramm für Euro-5-Motorräder mit OBD2, z. B. **Voge** (300/500/525/9
 - **Fahrzeug-Wissen** (Menü „Hilfe → Motorrad-Modelle & Diagnose-Info"): sagt ehrlich, was bei
   welchem Modell geht (z. B. Honda Transalp XL600V/650V = Vergaser, kein OBD), plus
   **Honda-Blink-Code-Entschlüssler** für PGM-FI-Modelle (XL700V)
-- Oberflächen-Design angelehnt an **K-Line Studio** (Schwester-App)
+- Oberflächen-Design angelehnt an **K-Line Studio** (Schwester-App), eigenes Motorrad-App-Icon
 - **Simulator** (Demo-Motorrad) zum Ausprobieren ohne Adapter
 - Protokoll der gesamten Adapter-Kommunikation (zur Fehlersuche speicherbar)
 
