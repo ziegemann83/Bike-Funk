@@ -36,6 +36,30 @@
 - Community-Projekt zum Bosch MSE 6.0 (CFMoto NK250): github.com/zexigg/mse6-nk250-toolkit (Auslesen/Tuning, nicht Diagnose).
 - Öffentliche Doku zu Voges Herstellerprotokoll: **keine gefunden**.
 
+## Open-Source-Projekte auf GitHub (Stand 13.12.2026)
+
+**Wichtig:** Keines der Projekte hat eine Lizenz. Code daraus darf nicht übernommen werden, nur Ideen.
+
+| Projekt | Was es ist | Für BikeFunk interessant |
+|---|---|---|
+| [ahardkore/GuzziOnBoard](https://github.com/ahardkore/GuzziOnBoard) (Python, sehr aktiv) | Multi-Marken-Werkstattprogramm: Diagnose, Simulator, Kennfeld-Recherche, Ducati/Honda/Kawasaki/Suzuki/Triumph/BMW/Harley | Offline-Auswertung von Mitschnitten (ELM327-Protokoll, candump), Fahrzeugprofile, ehrliche „was ist getestet“-Hinweise. Kein Voge. |
+| [nitanasgauseda/TriumphDiag](https://github.com/nitanasgauseda/TriumphDiag) (Android) | Triumph-Diagnose per ELM327: Fehler, Live-Daten, Service-Reset | Mini-Diagramme bei Live-Daten, „Bericht teilen“, automatische Protokollerkennung |
+| [sferro387/openmoto](https://github.com/sferro387/openmoto) (Arduino) | BMW-R18-CAN/UDS: vom passiven Mithören zum Service-Reset | Vorbild für Voge: erst mithören → nur lesen → Schreiben nur mit Bestätigung und Rücklesen |
+| [vincenzobpt/MOTO-HUB](https://github.com/vincenzobpt/MOTO-HUB) (Android) | Android Auto auf EasyConn/Carbit-TFTs, auch **Voge**, CFMoto, Zontes, QJ | Zeigt, dass Voge-Cockpits EasyConn nutzen. Die Version ADV-SOLO hat OBD, ist aber nicht offen. |
+| [zexigg/mse6-nk250-toolkit](https://github.com/zexigg/mse6-nk250-toolkit) (chinesisch) | Bosch MSE 6.0 der CFMoto NK250 auslesen und abstimmen | Gleiche Steuergerätefamilie wie bei Voge; Flashen über J2534 (Scanmatik), keine Diagnose |
+| [NetworkDir/moto-ecu-checksum](https://github.com/NetworkDir/moto-ecu-checksum) | Prüfsummen für Bosch MSE6/MSE8/MG1 u. a. | Nur fürs Tuning relevant |
+| [aster94/Keyword-Protocol-2000](https://github.com/aster94/Keyword-Protocol-2000) (336★) | KWP2000 über K-Line für Suzuki/Kawasaki/Yamaha/Honda (Arduino) | Referenz, falls ältere K-Line-Motorräder dazukommen |
+| [fpoussin/MotoLink](https://github.com/fpoussin/MotoLink) (101★, seit 2020 ruhig) | K-Line/CAN-Interface + Benzin-Mapping für Honda/Kawasaki | Historisch |
+
+**Fazit:** Ein offenes Diagnoseprogramm für **Voge** (oder Loncin) gibt es auf GitHub nicht. Genau diese Lücke kann BikeFunk füllen.
+
+**Ideen, die wir übernehmen könnten (selbst geschrieben):**
+1. Mini-Diagramme zu den Live-Werten
+2. Gespeicherte Testmodus-Mitschnitte wieder laden und offline auswerten
+3. Fahrzeugprofile (z. B. „Voge 525 DSX“) mit dem, was bestätigt funktioniert
+4. Später, nur mit Belegen vom echten Motorrad: Service-Reset nach dem openmoto-Muster
+   (Schreiben nur mit Bestätigung und Rücklesen)
+
 ## Quellen
 
 - https://us.autotuner.com/blogs/news/bosch-mse9-0-cfmoto-loncin-voge-zontes-and-zxmoto
