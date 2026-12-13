@@ -9,7 +9,7 @@ Voraussetzung: pip install pyinstaller
 import PyInstaller.__main__
 
 PyInstaller.__main__.run([
-    "bikefunk/__main__.py",
+    "bikefunk_app.py",
     "--name=BikeFunk",
     "--windowed",
     "--noconfirm",
