@@ -1,0 +1,95 @@
+name: Release
+
+# Baut BikeFunk für macOS, Windows und Linux und hängt die Programme an ein
+# GitHub-Release. Startet bei jedem Versions-Tag (z. B. v0.1.0) und lässt sich
+# auch von Hand über "Run workflow" auslösen.
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build ${{ matrix.label }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            label: macOS
+          - os: windows-latest
+            label: Windows
+          - os: ubuntu-latest
+            label: Linux
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Abhängigkeiten installieren
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pyinstaller pytest
+
+      - name: Tests
+        run: pytest -q
+
+      - name: App bauen
+        run: python build.py
+
+      - name: Paket schnüren (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          cd dist
+          zip -ry "BikeFunk-${{ github.ref_name }}-macOS.zip" BikeFunk.app
+
+      - name: Paket schnüren (Windows)
+        if: runner.os == 'Windows'
+        run: Compress-Archive -Path dist/BikeFunk/* -DestinationPath "dist/BikeFunk-${{ github.ref_name }}-Windows.zip"
+
+      - name: Paket schnüren (Linux)
+        if: runner.os == 'Linux'
+        run: tar -czf "dist/BikeFunk-${{ github.ref_name }}-Linux.tar.gz" -C dist BikeFunk
+
+      - name: Programm hochladen
+        uses: actions/upload-artifact@v4
+        with:
+          name: BikeFunk-${{ matrix.label }}
+          path: |
+            dist/*.zip
+            dist/*.tar.gz
+
+  release:
+    name: Release veröffentlichen
+    needs: build
+    runs-on: ubuntu-latest
+    if: startsWith(github.ref, 'refs/tags/')
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: pakete
+
+      - name: Release mit allen drei Programmen
+        uses: softprops/action-gh-release@v2
+        with:
+          files: pakete/**/*
+          draft: false
+          generate_release_notes: true
+          body: |
+            **BikeFunk ${{ github.ref_name }}** – OBD2-Diagnose fürs Motorrad.
+
+            Lade das Paket für dein System:
+            - **macOS:** `BikeFunk-${{ github.ref_name }}-macOS.zip` (entpacken, `BikeFunk.app` öffnen; beim ersten Start Rechtsklick → Öffnen, weil nicht signiert)
+            - **Windows:** `BikeFunk-${{ github.ref_name }}-Windows.zip` (entpacken, `BikeFunk.exe` starten; SmartScreen → „Weitere Informationen“ → „Trotzdem ausführen“)
+            - **Linux:** `BikeFunk-${{ github.ref_name }}-Linux.tar.gz` (entpacken, `./BikeFunk` starten; braucht die üblichen Qt-/X11-Bibliotheken)
+
+            Die Programme sind nicht signiert – die obigen Schritte sind beim ersten Start normal.
+            Zum Ausprobieren ohne Adapter im Verbindungs-Menü **„Simulator (Demo-Motorrad)“** wählen.
