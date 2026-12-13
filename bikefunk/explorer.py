@@ -30,7 +30,6 @@ BLOCKED = {
     0x10: "Diagnosesitzung wechseln",
     0x11: "Steuergerät zurücksetzen",
     0x14: "Fehlerspeicher löschen",
-    0x23: "Speicher lesen per Adresse",
     0x27: "Sicherheitszugriff (Freischaltung)",
     0x28: "Kommunikation abschalten",
     0x2E: "Daten schreiben",
@@ -53,6 +52,21 @@ _OBD_READ = {0x01, 0x02, 0x03, 0x06, 0x07, 0x09, 0x0A}
 _UDS_19_READ = {0x01, 0x02, 0x03, 0x04, 0x06, 0x0A}
 
 
+def _is_memory_read(req: bytes) -> bool:
+    """UDS 23 ReadMemoryByAddress, aber nur eine wohlgeformte LESE-Anfrage.
+
+    Format: 23 <ALFID> <Adresse …> <Länge …>. Das ALFID-Byte sagt im unteren
+    Nibble, wie viele Adress-Bytes folgen, im oberen, wie viele Längen-Bytes.
+    Der Dienst kann ausschließlich lesen; er schreibt nichts und schaltet nichts
+    frei. Verlangt das Steuergerät eine Freischaltung, antwortet es mit NRC 33
+    und wir hören auf.
+    """
+    if len(req) < 4 or req[0] != 0x23:
+        return False
+    n_addr, n_len = req[1] & 0x0F, req[1] >> 4
+    return n_addr >= 1 and n_len >= 1 and len(req) == 2 + n_addr + n_len
+
+
 def check_safe(req: bytes) -> None:
     """Lässt nur lesende Dienste durch, sonst ``UnsafeRequest``."""
     if not req:
@@ -62,6 +76,7 @@ def check_safe(req: bytes) -> None:
         sid in _OBD_READ
         or (sid == 0x22 and len(req) >= 3 and len(req) % 2 == 1)  # ReadDataByIdentifier
         or (sid == 0x19 and len(req) >= 2 and req[1] in _UDS_19_READ)  # ReadDTCInformation
+        or _is_memory_read(req)  # ReadMemoryByAddress (nur lesen)
         or (sid == 0x3E and req[1:] in (b"\x00", b"\x80"))  # TesterPresent
         or sid in (0x1A, 0x21, 0x17)  # KWP: Ident lesen, Daten lesen, DTC-Status lesen
         or (sid == 0x18 and len(req) >= 2)  # KWP: DTC nach Status lesen
@@ -304,7 +319,57 @@ class Explorer:
             self.out("  Keine Fehler gespeichert (oder Steuergerät liefert keine).")
         return found
 
-    # --- 5. Eigene Anfrage ------------------------------------------------------------------
+    # --- 5. Speicher lesen (nur lesend) -----------------------------------------------------
+    def read_memory(
+        self,
+        ecu: Ecu,
+        start: int,
+        length: int,
+        chunk: int = 0x40,
+        progress: Callable[[int, int], None] | None = None,
+    ) -> bytes:
+        """Liest einen Speicherbereich NUR LESEND (UDS 23 ReadMemoryByAddress).
+
+        Es wird nichts geschrieben und keine Freischaltung versucht. Gibt das
+        Steuergerät den Bereich freiwillig her, bekommst du die Bytes als
+        Sicherung. Antwortet es mit „Sicherheitszugriff nötig“ (NRC 33), ist an
+        dieser Stelle Schluss – mehr geht ohne ein passendes Tuning-Werkzeug nicht.
+        """
+        self.prepare()
+        self._target(ecu.tx, ecu.rx)
+        self.out(f"Lese Speicher {start:#010X}–{start + length:#010X} von {ecu.label} (nur lesend) …")
+        data = bytearray()
+        addr, remaining = start, length
+        while remaining > 0:
+            n = min(chunk, remaining)
+            req = bytes([0x23, 0x14, (addr >> 24) & 0xFF, (addr >> 16) & 0xFF,
+                         (addr >> 8) & 0xFF, addr & 0xFF, n])
+            msgs = self._request(req, 3.0).get(ecu.rx, [])
+            if not msgs:
+                self.out(f"  {addr:#010X}: keine Antwort – Abbruch.")
+                break
+            m = msgs[0]
+            if m[:1] == b"\x63" and len(m) > 1:
+                block = m[1:]
+                data += block
+                addr += len(block)
+                remaining -= len(block)
+                if progress:
+                    progress(length - remaining, length)
+            elif m[:1] == b"\x7f":
+                nrc = m[2] if len(m) > 2 else 0
+                self.out(f"  {addr:#010X}: abgelehnt – {NRC.get(nrc, f'Code {nrc:02X}')}.")
+                if nrc == 0x33:
+                    self.out("  → Dieses Steuergerät gibt den Speicher nur nach Freischaltung her. "
+                             "Das löst BikeFunk nicht; dafür braucht es ein passendes Tuning-Werkzeug.")
+                break
+            else:
+                self.out(f"  {addr:#010X}: unerwartete Antwort {m.hex(' ').upper()[:40]} – Abbruch.")
+                break
+        self.out(f"  {len(data)} Bytes gelesen.")
+        return bytes(data)
+
+    # --- 6. Eigene Anfrage ------------------------------------------------------------------
     def custom(self, ecu: Ecu, hex_request: str) -> list[bytes]:
         req = bytes.fromhex(hex_request.replace(" ", ""))
         check_safe(req)

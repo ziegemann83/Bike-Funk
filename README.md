@@ -1,9 +1,36 @@
 # BikeFunk – OBD2-Diagnose fürs Motorrad
 
+> Dein Motorrad funkt dir, was los ist.
+
 Diagnoseprogramm für Euro-5-Motorräder mit OBD2, z. B. **Voge** (300/500/525/900 …), über einen
 **ELM327-Adapter**. Läuft auf **macOS, Windows und Linux** (Python + Qt).
 
-![Live-Daten](docs/live.png)
+![Plattform: macOS · Windows · Linux](https://img.shields.io/badge/Plattform-macOS%20%C2%B7%20Windows%20%C2%B7%20Linux-blue)
+![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white)
+![Lizenz: MIT](https://img.shields.io/badge/Lizenz-MIT-green)
+![Nur lesend im Testmodus](https://img.shields.io/badge/Testmodus-nur%20lesend-success)
+![101 Tests](https://img.shields.io/badge/Tests-101%20gr%C3%BCn-success)
+
+![Live-Daten mit Mini-Diagrammen](docs/live.png)
+
+<table>
+  <tr>
+    <td><img src="docs/uebersicht.png" alt="Übersicht mit Batteriecheck und Readiness"></td>
+    <td><img src="docs/fehler.png" alt="Fehlerspeicher mit Klartext"></td>
+  </tr>
+  <tr>
+    <td align="center"><b>Übersicht</b> – Warnlampe, Batterie, Bereitschaftstests</td>
+    <td align="center"><b>Fehlerspeicher</b> – Codes im Klartext</td>
+  </tr>
+  <tr>
+    <td><img src="docs/testmodus.png" alt="Testmodus: Steuergeräte erkunden"></td>
+    <td><img src="docs/garage.png" alt="Garage mit Fahrzeugen und Verlauf"></td>
+  </tr>
+  <tr>
+    <td align="center"><b>Testmodus</b> – Steuergeräte erkunden (nur lesend)</td>
+    <td align="center"><b>Garage</b> – Fahrzeuge, Steuergeräte, Verlauf</td>
+  </tr>
+</table>
 
 ## Was es kann
 
@@ -142,3 +169,14 @@ pytest
 | `bikefunk/simulator.py` | Simulierter Adapter + Motorrad (Motor, ABS, Cockpit) |
 | `bikefunk/gui.py` | Qt-Oberfläche |
 | `bikefunk/cli.py` | Kommandozeile |
+
+## Haftung
+
+BikeFunk ist ein privates Hobbyprojekt, kein geprüftes Werkzeug. Nutzung auf eigene Gefahr.
+Die Autoren haften nicht für Schäden an Fahrzeug, Steuergerät oder Batterie. „Fehler löschen"
+quittiert nur den Speicher – es behebt keine Ursache und setzt die Abgas-Bereitschaftstests
+zurück. Bei sicherheitsrelevanten Systemen (ABS, Bremse) im Zweifel in die Werkstatt.
+
+## Lizenz
+
+[MIT](LICENSE) – frei nutzbar, verändern und weitergeben erlaubt, ohne Gewähr.

@@ -31,6 +31,9 @@ class SimulatorTransport:
         self.weak_battery = False
         # Freeze Frame zum ersten gespeicherten Fehler (Mode 02)
         self.freeze = {0x04: 41, 0x05: 88, 0x0C: 5420, 0x0D: 74, 0x11: 33, 0x42: 11.9}
+        # Motorsteuergerät gibt einen kleinen Bereich frei (Demo); ABS nur nach Freischaltung.
+        self.mem_start = 0x00140000
+        self.mem = bytes((i * 37 + 11) & 0xFF for i in range(0x400))  # 1 KiB Demo-Daten
         self._reset_adapter()
 
     def _reset_adapter(self) -> None:
@@ -137,6 +140,13 @@ class SimulatorTransport:
         if mode == 0x19 and req[1:2] == b"\x02":
             recs = b"".join(bytes(c) + b"\x00\x2f" for c in self.stored)
             return [b"\x59\x02\xff" + recs]
+        if mode == 0x23 and len(req) == 7 and req[1] == 0x14:  # ReadMemoryByAddress (4+1)
+            addr = int.from_bytes(req[2:6], "big")
+            n = req[6]
+            off = addr - self.mem_start
+            if 0 <= off and off + n <= len(self.mem):
+                return [b"\x63" + self.mem[off : off + n]]
+            return [b"\x7f\x23\x31"]  # außerhalb des freigegebenen Bereichs
         return [bytes([0x7F, mode, 0x11])]
 
     def _freeze_bytes(self, pid: int) -> bytes | None:
@@ -171,6 +181,8 @@ class SimulatorTransport:
             return [b"\x62" + req[1:3] + dids[did]] if did in dids else [b"\x7f\x22\x31"]
         if sid == 0x19 and req[1:2] == b"\x02":
             return [b"\x59\x02\xff" + b"".join(bytes(d) for d in self.abs_dtcs)]
+        if sid == 0x23:
+            return [b"\x7f\x23\x33"]  # Speicher nur nach Freischaltung (NRC 33)
         if sid < 0x10:
             return []  # ABS spricht kein OBD
         return [bytes([0x7F, sid, 0x11])]

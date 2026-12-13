@@ -11,6 +11,8 @@ dev = ["pytest", "pyinstaller"]
 [project.scripts]
 bikefunk = "bikefunk.__main__:run"
 
+license = { text = "MIT" }
+
 [tool.setuptools]
 packages = ["bikefunk"]
 
