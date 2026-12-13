@@ -12,7 +12,7 @@ import time
 from dataclasses import dataclass
 from typing import Callable
 
-from .dtc import decode_dtc, describe
+from .dtc import decode_dtc, describe, solution
 from .capture import BusStat, Capture, analyze, parse_capture, reassemble, report
 from .elm327 import ELM327, ELMError, NoData
 from .uds import DIDS, NRC
@@ -171,6 +171,51 @@ class Ecu:
         return f"{self.tx:03X} → {self.rx:03X}  {name}"
 
 
+@dataclass
+class AutoScanEcu:
+    ecu: Ecu
+    ident: dict[int, str]
+    dtcs: list[tuple[str, str, str]]
+
+
+@dataclass
+class AutoScan:
+    ecus: list[AutoScanEcu]
+    missing: list[tuple[int, str]]
+
+    @property
+    def total_faults(self) -> int:
+        return sum(len(a.dtcs) for a in self.ecus)
+
+    def to_text(self) -> str:
+        """Bericht im Auto-Scan-Stil (angelehnt an K-Line Studio)."""
+        lines = [
+            f"Auto-Scan – {len(self.ecus)} Steuergerät(e) geantwortet, "
+            f"{self.total_faults} Fehler gesamt",
+            "",
+        ]
+        for a in self.ecus:
+            lines.append(a.ecu.label)
+            for did, val in a.ident.items():
+                name = DIDS.get(did, f"{did:04X}")
+                lines.append(f"   {name}: {val}")
+            if a.dtcs:
+                lines.append(f"   {len(a.dtcs)} Fehler:")
+                for code, status, desc in a.dtcs:
+                    lines.append(f"   - {code}  [{status}]  {desc}")
+                    sol = solution(code)
+                    if sol:
+                        lines.append(f"     Lösungsvorschlag: {sol}")
+            else:
+                lines.append("   Keine Fehler gespeichert.")
+            lines.append("")
+        if self.missing:
+            lines.append("Keine Antwort (nicht verbaut oder andere Adresse):")
+            for tx, name in self.missing:
+                lines.append(f"   {tx:03X}  {name}")
+        return "\n".join(lines)
+
+
 # --- Explorer ------------------------------------------------------------------------------
 
 class Explorer:
@@ -179,6 +224,7 @@ class Explorer:
         self.out = out or (lambda _s: None)
         self._prepared = False
         self.last_capture: Capture | None = None
+        self.last_autoscan: AutoScan | None = None
 
     @property
     def id_len(self) -> int:
@@ -336,6 +382,31 @@ class Explorer:
         if not found:
             self.out("  Keine Fehler gespeichert (oder Steuergerät liefert keine).")
         return found
+
+    # --- Auto-Scan: alle Steuergeräte suchen und auslesen (nur lesend) ----------------------
+    def auto_scan(self, progress: Callable[[int, int], None] | None = None) -> AutoScan:
+        """Sucht alle Steuergeräte und liest je Gerät Identifikation + Fehlerspeicher.
+        Erzeugt einen Bericht im Auto-Scan-Stil (angelehnt an K-Line Studio)."""
+        self.out("Auto-Scan läuft – alle Steuergeräte werden gesucht und ausgelesen "
+                 "(nur lesend). Das dauert etwas …")
+        real_out = self.out
+        self.out = lambda _s: None  # Zwischenschritte stummschalten, Bericht kommt gesammelt
+        try:
+            ecus = self.scan(progress=progress)
+            results: list[AutoScanEcu] = []
+            for e in ecus:
+                ident = self.identify(e)
+                dtcs = self.read_dtcs(e)
+                results.append(AutoScanEcu(e, ident, dtcs))
+        finally:
+            self.out = real_out
+        found = {e.tx for e in ecus}
+        missing = [(tx, name) for tx, name in KNOWN_ECUS.items() if tx not in found]
+        scan = AutoScan(results, missing)
+        self.last_autoscan = scan
+        for line in scan.to_text().splitlines():
+            self.out(line)
+        return scan
 
     # --- 5. Speicher lesen (nur lesend) -----------------------------------------------------
     def read_memory(

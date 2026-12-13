@@ -132,3 +132,79 @@ def describe(code: str) -> str:
         if prefix in _GROUPS:
             return f"Nicht in der Datenbank – Bereich: {_GROUPS[prefix]}"
     return "Unbekannter Code"
+
+
+# Lösungsvorschläge (Reparaturhinweise) nach Fehler-Familie – wie bei K-Line Studio.
+# Bewusst nach Teilsystem gruppiert statt je Code, damit die Hinweise gepflegt
+# bleiben. Ein Vorschlag ersetzt keine Fehlersuche: er sagt, wo man anfängt.
+def solution(code: str) -> str:
+    """Kurzer Reparaturhinweis zu einem DTC – wo die Fehlersuche beginnt."""
+    code = code.strip().upper().split("-")[0]
+    if not code:
+        return ""
+
+    def _in(start: str, end: str) -> bool:
+        return start <= code <= end
+
+    # Spannung / Bordnetz – passt zu schwacher Batterie
+    if code in ("P0560", "P0562", "P0563"):
+        return ("Batterie, Laderegler und Masseverbindungen prüfen. Low-Codes treten oft "
+                "zusammen bei schwacher Batterie auf – erst laden, dann neu auslesen.")
+    # Lambdasonden-Heizung
+    if code in ("P0030", "P0031", "P0032", "P0135", "P0037", "P0038", "P0141"):
+        return "Lambdasonde, Heizungskabel und Stecker prüfen; Sicherung/Spannungsversorgung kontrollieren."
+    # Lambdasonden-Signal / Gemisch
+    if _in("P0130", "P0134") or code in ("P0170", "P0171", "P0172", "P2195", "P2196"):
+        return "Lambdasonde, Kabel und Masse prüfen; auf Falschluft und Gemisch (mager/fett) achten."
+    # MAP
+    if _in("P0105", "P0108"):
+        return "MAP-Sensor, Unterdruckschlauch und Stecker prüfen."
+    # Ansaugluft
+    if _in("P0110", "P0113"):
+        return "Ansauglufttemperatur-Sensor und Stecker prüfen."
+    # Kühlmittel
+    if _in("P0115", "P0118"):
+        return "Kühlmitteltemperatur-Sensor und Stecker prüfen; Kühlmittelstand kontrollieren."
+    # Drosselklappe / Gasgriff
+    if _in("P0120", "P0123") or code in ("P2100", "P2135", "P2138"):
+        return "Drosselklappen-/Gasgriffsensor und Stecker prüfen, ggf. Grundeinstellung durchführen."
+    # Einspritzventile
+    if _in("P0201", "P0204") or _in("P0261", "P0271"):
+        return "Einspritzventil, Stecker und Kabel prüfen; Spulenwiderstand messen."
+    # Zündung / Aussetzer
+    if _in("P0300", "P0304") or code in ("P0351", "P0352"):
+        return "Zündkerzen, Zündspulen und Stecker prüfen; Benzinqualität und Kompression beachten."
+    # Kurbel-/Nockenwelle
+    if code in ("P0320", "P0335", "P0336", "P0340"):
+        return "Impulsgeber (Kurbel-/Nockenwelle), Luftspalt und Stecker prüfen."
+    # Klopfsensor
+    if code == "P0325":
+        return "Klopfsensor, Anzugsmoment und Stecker prüfen."
+    # Kraftstoffpumpe
+    if code in ("P0230", "P0627"):
+        return "Kraftstoffpumpe, Relais und Förderdruck prüfen."
+    # Leerlauf
+    if _in("P0505", "P0509"):
+        return "Leerlaufsteller reinigen/prüfen; auf Falschluft achten."
+    # Abgas / Tankentlüftung
+    if code in ("P0420", "P0440", "P0443"):
+        return "Abgas-/Tankentlüftungssystem prüfen; fürs Fahren meist unkritisch."
+    # Geschwindigkeit
+    if code in ("P0500", "P0501"):
+        return "Geschwindigkeitssensor und Stecker prüfen."
+    # Steuergerät
+    if _in("P0600", "P0606"):
+        return "Masse und Spannungsversorgung des Steuergeräts prüfen; ECU-Defekt ist selten."
+    # Getriebe / Gang
+    if code in ("P0700", "P0705", "P0850"):
+        return "Gang-/Leerlaufsensor und Stecker prüfen."
+    # ABS
+    if code.startswith("C"):
+        return "Raddrehzahlsensor, Polrad/Luftspalt und Stecker prüfen; Sensorkabel auf Scheuern kontrollieren."
+    # Kommunikation / Netzwerk
+    if code.startswith("U"):
+        return "CAN-Verkabelung, Stecker und Massepunkte prüfen; Spannungsversorgung der Steuergeräte kontrollieren."
+    # Herstellerspezifisch
+    if len(code) == 5 and code[1] in "13":
+        return "Herstellerspezifisch – Vorgehen im Voge-/Loncin-Werkstatthandbuch nachschlagen."
+    return ""

@@ -67,6 +67,9 @@ Für Motorräder ohne öffentliche Doku, z. B. Voge, gibt es den Tab **Testmodus
   (am Gasgriff drehen, Gang einlegen … und schauen, was sich bewegt). Sendet nichts.
 - **Steuergeräte suchen:** fragt die Adressen 700–7F7 mit „Tester Present“ und OBD ab und listet,
   wer antwortet (z. B. Motor, ABS, Cockpit).
+- **Auto-Scan (alle Steuergeräte):** sucht alle Steuergeräte und liest je Gerät Identifikation und
+  Fehlerspeicher in einem Durchgang – als zusammenhängender Bericht im Stil von K-Line Studio
+  (je Fehler ein **Lösungsvorschlag**; nicht antwortende Adressen als „Keine Antwort“ aufgeführt).
 - **Identifikation lesen:** Standard-Kennungen (UDS 22 F18x/F19x, sonst KWP 1A): Teilenummer,
   Software-Version, Zulieferer, FIN …
 - **Fehlerspeicher lesen:** UDS 19 02 bzw. KWP 18, auch für Steuergeräte ohne OBD, z. B. das ABS.

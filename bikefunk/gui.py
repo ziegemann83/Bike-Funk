@@ -224,6 +224,9 @@ class Worker(QObject):
                     self.explore_capture.emit(ex.last_capture)
             elif op == "scan":
                 self.explore_ecus.emit(ex.scan(progress=self.explore_progress.emit))
+            elif op == "autoscan":
+                scan = ex.auto_scan(progress=self.explore_progress.emit)
+                self.explore_ecus.emit([a.ecu for a in scan.ecus])
             elif op == "identify":
                 ident = ex.identify(job["ecu"])
                 self.explore_ident.emit(job["ecu"].label, {f"{k:04X}": v for k, v in ident.items()})
@@ -611,10 +614,14 @@ class MainWindow(QMainWindow):
         self.mon_btn.clicked.connect(lambda: self._explore({"op": "monitor", "seconds": 10}))
         self.scan_btn = QPushButton("Steuergeräte suchen")
         self.scan_btn.clicked.connect(lambda: self._explore({"op": "scan"}))
+        self.auto_btn = QPushButton("Auto-Scan (alle Steuergeräte)")
+        self.auto_btn.setObjectName("primary")
+        self.auto_btn.setToolTip("Sucht alle Steuergeräte und liest je Gerät Identifikation + Fehlerspeicher – als ein Bericht (nur lesend).")
+        self.auto_btn.clicked.connect(lambda: self._explore({"op": "autoscan"}))
         self.scan_progress = QProgressBar()
         self.scan_progress.setMaximumWidth(220)
         self.scan_progress.setVisible(False)
-        for x in (self.mon_btn, self.scan_btn, self.scan_progress):
+        for x in (self.mon_btn, self.scan_btn, self.auto_btn, self.scan_progress):
             row1.addWidget(x)
         row1.addStretch()
         self.cap_save_btn = QPushButton("Mitschnitt speichern …")
@@ -658,7 +665,7 @@ class MainWindow(QMainWindow):
         save = QPushButton("Ergebnisse speichern …")
         save.clicked.connect(self._save_explore)
         lay.addWidget(save, alignment=Qt.AlignmentFlag.AlignLeft)
-        self.explore_buttons = [self.mon_btn, self.scan_btn, self.id_btn, self.udsdtc_btn, self.send_btn]
+        self.explore_buttons = [self.mon_btn, self.scan_btn, self.auto_btn, self.id_btn, self.udsdtc_btn, self.send_btn]
         return w
 
     def _explore(self, job: dict, needs_ecu: bool = False) -> None:
