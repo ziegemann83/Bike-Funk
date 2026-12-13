@@ -41,7 +41,7 @@ Diagnoseprogramm für Euro-5-Motorräder mit OBD2, z. B. **Voge** (300/500/525/9
 - **Live-Daten als CSV aufzeichnen** (öffnet direkt in Excel/LibreOffice)
 - **Bericht kopieren** für WhatsApp, E-Mail oder Forum
 - **Mini-Diagramme** bei den Live-Werten
-- Verbindung per **USB**, **Bluetooth** (klassisch, erscheint als serieller Port) oder **WLAN**-ELM327
+- Verbindung per **USB**, **Bluetooth** (klassisch *und* BLE/Bluetooth 4.0) oder **WLAN**-ELM327
 - Automatische Protokollerkennung: **CAN** (ISO 15765-4) und **K-Line** (ISO 9141 / KWP2000)
 - **Fehlerspeicher**: gespeicherte, ausstehende und permanente Codes mit deutscher Beschreibung
 - **Fehler löschen** (mit Sicherheitsabfrage), **Bericht speichern** als Textdatei
@@ -100,8 +100,9 @@ Voge-/Loncin-spezifischen Protokollen und sind hier **nicht** enthalten. Herstel
 
 1. **ELM327-Adapter.** Empfehlung: ein Adapter mit **echtem ELM327- oder STN-Chip** (z. B. OBDLink SX/EX
    per USB, vLinker FS USB). Billige „v2.1“-Klone können bei CAN und K-Line Probleme machen.
-   Für Bluetooth auf dem Mac nur Adapter mit **klassischem Bluetooth** (SPP); reine BLE-Adapter
-   erscheinen nicht als serieller Port.
+   Bluetooth: **klassische** Adapter (SPP) erscheinen als serieller Port; **BLE-Adapter**
+   (Bluetooth 4.0, erscheinen am Mac *nicht* als Port) werden über den Knopf **🔵 Bluetooth**
+   gefunden und direkt angesprochen.
 2. **Adapterkabel zum Motorrad.** Viele Motorräder haben **keinen** 16-poligen OBD-Stecker, sondern
    einen eigenen Diagnosestecker (meist unter der Sitzbank). Prüfe bei deiner Voge, welcher Stecker
    verbaut ist, und besorge das passende Adapterkabel auf 16-polig OBD (mit Pinbelegung von CAN-H/CAN-L
@@ -125,6 +126,7 @@ python -m bikefunk                 # startet die Oberfläche
 
 1. Adapter anstecken, **Zündung an** (Notaus auf „Run“, Seitenständer so, dass das Steuergerät aktiv ist).
 2. Programm starten, Adapter wählen (Baudrate meist 38400, bei manchen Adaptern 115200), **Verbinden**.
+   Bluetooth-Stecker (BLE): auf **🔵 Bluetooth** klicken, kurz warten, Gerät oben in der Liste wählen.
 3. Übersicht → Fehlerspeicher → Live-Daten.
 
 ## Kommandozeile
@@ -157,7 +159,8 @@ pytest
 
 | Datei | Aufgabe |
 |---|---|
-| `bikefunk/transport.py` | Seriell (USB/Bluetooth) und TCP (WLAN) |
+| `bikefunk/transport.py` | Seriell (USB/Bluetooth klassisch) und TCP (WLAN) |
+| `bikefunk/ble.py` | Bluetooth Low Energy (BLE) – Suche und GATT-Verbindung |
 | `bikefunk/elm327.py` | ELM327-Befehle, Initialisierung, Fehlermeldungen |
 | `bikefunk/obd.py` | OBD2-Dienste: Live-Daten, Fehlercodes, FIN, CAN-Mehrfachrahmen |
 | `bikefunk/dtc.py` | Fehlercode-Dekodierung und deutsche Beschreibungen |

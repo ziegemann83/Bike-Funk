@@ -49,6 +49,7 @@ from .transport import SerialTransport, TcpTransport, list_serial_ports
 
 SIMULATOR = "__sim__"
 WIFI = "__wifi__"
+BLE_PREFIX = "ble:"  # gefolgt von der Geräteadresse
 LIVE_ORDER = [0x0C, 0x0D, 0x11, 0x05, 0x5C, 0x0F, 0x04, 0x0B, 0x0E, 0x10, 0x42, 0x2F, 0x33, 0x46, 0x1F, 0x21]
 
 
@@ -71,6 +72,7 @@ class Worker(QObject):
     explore_ident = Signal(str, dict)
     extras = Signal(dict)
     battery = Signal(object)
+    ble_found = Signal(list)
 
     def __init__(self):
         super().__init__()
@@ -88,6 +90,9 @@ class Worker(QObject):
             elif cfg["port"] == WIFI:
                 host, _, port = cfg["wifi"].partition(":")
                 transport = TcpTransport(host or "192.168.0.10", int(port or 35000))
+            elif str(cfg["port"]).startswith(BLE_PREFIX):
+                from .ble import BleTransport
+                transport = BleTransport(cfg["port"][len(BLE_PREFIX):])
             else:
                 transport = SerialTransport(cfg["port"], cfg["baud"])
             self.elm = ELM327(transport, self._ts_log)
@@ -229,6 +234,15 @@ class Worker(QObject):
             self.explore_done.emit()
 
     @Slot()
+    def scan_ble(self) -> None:
+        """Sucht BLE-Adapter in der Umgebung (läuft im Worker-Thread)."""
+        try:
+            from .ble import scan_ble as _scan
+            self.ble_found.emit(_scan())
+        except Exception as exc:
+            self.failed.emit(f"Bluetooth-Suche fehlgeschlagen: {exc}")
+
+    @Slot()
     def disconnect_adapter(self) -> None:
         self._shutdown()
         self.disconnected.emit()
@@ -320,6 +334,7 @@ class MainWindow(QMainWindow):
     req_explore = Signal(dict)
     req_battery = Signal()
     req_sim = Signal(str)
+    req_ble_scan = Signal()
 
     def __init__(self):
         super().__init__()
@@ -362,6 +377,8 @@ class MainWindow(QMainWindow):
         self.worker.battery.connect(self._on_battery)
         self.req_battery.connect(self.worker.check_battery)
         self.req_sim.connect(self.worker.sim_action)
+        self.req_ble_scan.connect(self.worker.scan_ble)
+        self.worker.ble_found.connect(self._on_ble_found)
         self.thread.start()
 
         self.timer = QTimer(self)
@@ -397,6 +414,9 @@ class MainWindow(QMainWindow):
         refresh = QPushButton("↻")
         refresh.setToolTip("Anschlüsse neu suchen")
         refresh.clicked.connect(self._refresh_ports)
+        self.ble_btn = QPushButton("🔵 Bluetooth")
+        self.ble_btn.setToolTip("Bluetooth-Adapter (BLE) suchen – für Stecker, die am Mac nicht als Port erscheinen")
+        self.ble_btn.clicked.connect(self._scan_ble)
         self.connect_btn = QPushButton("Verbinden")
         self.connect_btn.setObjectName("primary")
         self.connect_btn.clicked.connect(self._toggle_connection)
@@ -405,6 +425,7 @@ class MainWindow(QMainWindow):
         bar.addWidget(QLabel("Adapter:"))
         bar.addWidget(self.port_box)
         bar.addWidget(refresh)
+        bar.addWidget(self.ble_btn)
         bar.addWidget(QLabel("Baud:"))
         bar.addWidget(self.baud_box)
         bar.addWidget(self.wifi_edit)
@@ -858,7 +879,31 @@ class MainWindow(QMainWindow):
     def _port_changed(self) -> None:
         data = self.port_box.currentData()
         self.wifi_edit.setVisible(data == WIFI)
-        self.baud_box.setEnabled(data not in (WIFI, SIMULATOR))
+        is_ble = isinstance(data, str) and data.startswith(BLE_PREFIX)
+        self.baud_box.setEnabled(data not in (WIFI, SIMULATOR) and not is_ble)
+
+    def _scan_ble(self) -> None:
+        self.ble_btn.setEnabled(False)
+        self.status_lbl.setText("Bluetooth-Suche läuft … (ca. 6 s)")
+        self._append_log("Bluetooth (BLE) wird gesucht …")
+        self.req_ble_scan.emit()
+
+    @Slot(list)
+    def _on_ble_found(self, devices: list) -> None:
+        self.ble_btn.setEnabled(True)
+        added = 0
+        for addr, name in devices:
+            data = BLE_PREFIX + addr
+            if self.port_box.findData(data) < 0:
+                self.port_box.insertItem(0, f"🔵 {name}", data)
+                added += 1
+        if added:
+            self.port_box.setCurrentIndex(0)
+            self.status_lbl.setText(f"{added} Bluetooth-Gerät(e) gefunden – auswählen und „Verbinden“")
+        else:
+            self.status_lbl.setText("Kein Bluetooth-Gerät gefunden (Adapter mit Strom versorgt?)")
+        self._append_log(f"Bluetooth-Suche fertig: {len(devices)} Gerät(e).")
+        self._port_changed()
 
     def _toggle_connection(self) -> None:
         if self.connect_btn.text() == "Trennen":
@@ -874,7 +919,7 @@ class MainWindow(QMainWindow):
     def _set_connected(self, on: bool) -> None:
         self.connect_btn.setEnabled(True)
         self.connect_btn.setText("Trennen" if on else "Verbinden")
-        for wdg in (self.port_box, self.baud_box, self.wifi_edit):
+        for wdg in (self.port_box, self.baud_box, self.wifi_edit, self.ble_btn):
             wdg.setEnabled(not on)
         if not on:
             self._port_changed()
