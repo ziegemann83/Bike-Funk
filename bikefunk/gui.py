@@ -12,9 +12,12 @@ from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
+    QDialog,
+    QDialogButtonBox,
     QGroupBox,
     QListWidget,
     QListWidgetItem,
+    QSpinBox,
     QSplitter,
     QComboBox,
     QFileDialog,
@@ -950,8 +953,62 @@ class MainWindow(QMainWindow):
         hilfe = bar.addMenu("Hilfe")
         act_update = hilfe.addAction("Nach Updates suchen …")
         act_update.triggered.connect(lambda: self.req_update_check.emit(False))
+        act_models = hilfe.addAction("Motorrad-Modelle & Diagnose-Info …")
+        act_models.triggered.connect(self._show_models)
         act_about = hilfe.addAction("Über BikeFunk")
         act_about.triggered.connect(self._show_about)
+
+    def _show_models(self) -> None:
+        from . import models
+        dlg = QDialog(self)
+        dlg.setWindowTitle("Motorrad-Modelle & Diagnose-Info")
+        dlg.resize(640, 560)
+        lay = QVBoxLayout(dlg)
+
+        intro = QLabel(
+            "Nicht jedes Motorrad lässt sich mit einem OBD-Adapter auslesen. "
+            "Hier steht ehrlich, was bei welchem Modell geht:")
+        intro.setWordWrap(True)
+        lay.addWidget(intro)
+
+        txt = QPlainTextEdit()
+        txt.setReadOnly(True)
+        lines = []
+        for m in models.MODELS:
+            lines.append(f"{m.brand} {m.model}  ({m.years})")
+            lines.append(f"  Kraftstoff:  {m.fuel}")
+            lines.append(f"  Diagnose:    {m.diagnosis}")
+            lines.append(f"  {m.note}")
+            lines.append("")
+        txt.setPlainText("\n".join(lines))
+        lay.addWidget(txt, 1)
+
+        box = QGroupBox("Honda Blink-Code entschlüsseln (PGM-FI, z. B. Transalp XL700V)")
+        row = QHBoxLayout(box)
+        row.addWidget(QLabel("Code (lange Blinks ×10 + kurze):"))
+        spin = QSpinBox()
+        spin.setRange(1, 99)
+        row.addWidget(spin)
+        result = QLabel("–")
+        result.setWordWrap(True)
+        result.setObjectName("monoValue")
+
+        def _lookup() -> None:
+            result.setText(models.decode_honda_blink(spin.value()))
+
+        btn = QPushButton("Nachschlagen")
+        btn.clicked.connect(_lookup)
+        spin.valueChanged.connect(lambda _=0: _lookup())
+        row.addWidget(btn)
+        row.addWidget(result, 1)
+        lay.addWidget(box)
+        _lookup()
+
+        bb = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
+        bb.rejected.connect(dlg.reject)
+        bb.accepted.connect(dlg.accept)
+        lay.addWidget(bb)
+        dlg.exec()
 
     def _show_about(self) -> None:
         QMessageBox.information(
@@ -1277,50 +1334,56 @@ class MainWindow(QMainWindow):
         super().closeEvent(event)
 
 
+# Farben und Konventionen orientieren sich an K-Line Studio (Schwester-App des Nutzers):
+# Akzent #0A84FF, weiße Karten mit Rand #E1E3E8, graue Nebentexte #6B7280,
+# Buttons mit klar sichtbarer Kante, Messwerte in Monospace.
 STYLE = """
-QMainWindow, QWidget { font-size: 14px; color: #1f2430; }
-QMainWindow { background: #f3f4f6; }
-QMenuBar { background: #f3f4f6; }
-QTabWidget::pane { border: 1px solid #d7dbe0; border-radius: 8px; top: -1px; background: #ffffff; }
-QTabBar::tab { padding: 9px 18px; margin-right: 2px; font-size: 14px; color: #4b5563;
-               background: #e7e9ee; border: 1px solid #d7dbe0; border-bottom: none;
-               border-top-left-radius: 7px; border-top-right-radius: 7px; }
-QTabBar::tab:selected { color: #0b1324; font-weight: 700; background: #ffffff; }
-QTabBar::tab:hover { color: #0b1324; }
-QPushButton { padding: 7px 16px; border-radius: 7px; border: 1px solid #c3c8cf; background: #ffffff; }
-QPushButton:hover { background: #eef1f5; }
-QPushButton:disabled { color: #a0a4aa; background: #f1f2f4; }
-QPushButton#primary { background: #1f6feb; color: white; border-color: #1b60cc; font-weight: 700; }
-QPushButton#primary:hover { background: #1a63d6; }
-QPushButton#danger { color: #b42318; }
-QComboBox, QLineEdit { padding: 6px 10px; border: 1px solid #c3c8cf; border-radius: 7px;
+QMainWindow, QWidget { font-size: 14px; color: #1d2026; }
+QMainWindow { background: #F2F3F5; }
+QMenuBar { background: #F2F3F5; }
+QTabWidget::pane { border: 1px solid #E1E3E8; border-radius: 10px; top: -1px; background: #ffffff; }
+QTabBar::tab { padding: 9px 18px; margin-right: 2px; font-size: 14px; min-height: 18px; color: #6B7280;
+               background: #E4E7EC; border: 1px solid #E1E3E8; border-bottom: none;
+               border-top-left-radius: 8px; border-top-right-radius: 8px; }
+QTabBar::tab:selected { color: #1d2026; font-weight: 600; background: #ffffff; }
+QTabBar::tab:hover { color: #1d2026; }
+QPushButton { padding: 7px 16px; border-radius: 6px; border: 1.5px solid #8A93A3; background: #ffffff; }
+QPushButton:hover { border-color: #0A84FF; background: #f6f9ff; }
+QPushButton:disabled { color: #a0a4aa; border-color: #E1E3E8; background: #f4f5f7; }
+QPushButton#primary { background: #0A84FF; color: white; border-color: #0A84FF; font-weight: 600; }
+QPushButton#primary:hover { background: #0a76e4; border-color: #0a76e4; }
+QPushButton#danger { color: white; background: #D92D20; border-color: #D92D20; font-weight: 600; }
+QPushButton#danger:hover { background: #c42015; border-color: #c42015; }
+QComboBox, QLineEdit { padding: 6px 10px; border: 1px solid #c3c8cf; border-radius: 6px;
                        background: #ffffff; min-height: 22px; }
-QComboBox:focus, QLineEdit:focus { border-color: #1f6feb; }
-QLabel#status { color: #6b7280; font-size: 14px; }
-QLabel#status[ok="true"] { color: #15803d; font-weight: 700; }
-QLabel#mil { font-size: 20px; font-weight: 700; padding: 16px; border-radius: 10px; background: #eef0f3; }
-QLabel#mil[state="on"] { background: #fff4e5; color: #b54708; border: 1px solid #f79009; }
-QLabel#mil[state="off"] { background: #ecfdf3; color: #067647; border: 1px solid #75e0a7; }
-QLabel#hint { color: #6b7280; font-size: 13px; }
-QLabel#verdict[level="ok"] { color: #067647; font-weight: 700; }
-QLabel#verdict[level="warn"] { color: #b54708; font-weight: 700; }
-QLabel#verdict[level="bad"] { color: #b42318; font-weight: 700; }
-QGroupBox { font-weight: 700; font-size: 14px; border: 1px solid #d7dbe0; border-radius: 10px;
-            margin-top: 12px; padding: 12px 10px 10px 10px; background: #ffffff; }
-QGroupBox::title { subcontrol-origin: margin; left: 12px; padding: 0 5px; color: #374151; }
-QLabel#safe { background: #eff6ff; border: 1px solid #bfdbfe; border-radius: 8px; padding: 12px; color: #1e3a8a; }
-QFrame#gauge { background: #ffffff; border: 1px solid #d7dbe0; border-radius: 12px; min-width: 200px; }
-QLabel#gaugeTitle { color: #6b7280; font-size: 13px; }
-QLabel#gaugeValue { font-size: 36px; font-weight: 700; color: #0b1324; }
-QLabel#gaugeUnit { color: #6b7280; font-size: 13px; }
-QTableWidget, QTableView { gridline-color: #e5e7eb; background: #ffffff; alternate-background-color: #f8fafc;
-                           selection-background-color: #dbeafe; selection-color: #0b1324; }
-QHeaderView::section { background: #eef1f5; padding: 6px 8px; border: none;
-                       border-bottom: 1px solid #d7dbe0; font-weight: 700; color: #374151; }
-QListWidget { background: #ffffff; border: 1px solid #d7dbe0; border-radius: 8px; }
+QComboBox:focus, QLineEdit:focus { border-color: #0A84FF; }
+QLabel#status { color: #6B7280; font-size: 14px; }
+QLabel#status[ok="true"] { color: #12A150; font-weight: 600; }
+QLabel#mil { font-size: 20px; font-weight: 600; padding: 16px; border-radius: 10px; background: #E4E7EC; }
+QLabel#mil[state="on"] { background: #FDECEC; color: #D92D20; border: 1px solid #F5C26B; }
+QLabel#mil[state="off"] { background: #E8F7EE; color: #12A150; border: 1px solid #9BE3BC; }
+QLabel#hint { color: #6B7280; font-size: 13px; }
+QLabel#verdict[level="ok"] { color: #12A150; font-weight: 600; }
+QLabel#verdict[level="warn"] { color: #B54708; font-weight: 600; }
+QLabel#verdict[level="bad"] { color: #D92D20; font-weight: 600; }
+QGroupBox { font-weight: 600; font-size: 15px; border: 1px solid #E1E3E8; border-radius: 10px;
+            margin-top: 12px; padding: 14px 12px 12px 12px; background: #ffffff; }
+QGroupBox::title { subcontrol-origin: margin; left: 12px; padding: 0 5px; color: #1d2026; }
+QLabel#safe { background: #E8F1FF; border: 1px solid #bcd7ff; border-radius: 10px; padding: 12px; color: #1e3a8a; }
+QFrame#gauge { background: #ffffff; border: 1px solid #E1E3E8; border-radius: 10px; min-width: 200px; }
+QLabel#gaugeTitle { color: #6B7280; font-size: 13px; }
+QLabel#gaugeValue { font-family: "Menlo","Consolas",monospace; font-size: 34px; font-weight: 600; color: #1d2026; }
+QLabel#gaugeUnit { color: #6B7280; font-size: 13px; }
+QLabel#monoValue { font-family: "Menlo","Consolas",monospace; font-size: 14px; color: #1d2026; }
+QTableWidget, QTableView { gridline-color: #E1E3E8; background: #ffffff; alternate-background-color: #F7F8FA;
+                           selection-background-color: #E8F1FF; selection-color: #1d2026; }
+QTableWidget::item, QTableView::item { padding: 2px 4px; }
+QHeaderView::section { background: #F2F3F5; padding: 6px 8px; border: none;
+                       border-bottom: 1px solid #E1E3E8; font-weight: 600; color: #1d2026; }
+QListWidget { background: #ffffff; border: 1px solid #E1E3E8; border-radius: 10px; }
 QListWidget::item { padding: 5px 6px; }
-QListWidget::item:selected { background: #dbeafe; color: #0b1324; }
-QTextEdit, QPlainTextEdit { border: 1px solid #d7dbe0; border-radius: 8px; background: #ffffff; }
+QListWidget::item:selected { background: #E8F1FF; color: #1d2026; }
+QTextEdit, QPlainTextEdit { border: 1px solid #E1E3E8; border-radius: 10px; background: #ffffff; }
 """
 
 
