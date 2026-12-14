@@ -16,6 +16,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import urllib.error
 import urllib.request
 import zipfile
 from pathlib import Path
@@ -25,6 +26,49 @@ from . import __version__
 REPO = "ziegemann83/Bike-Funk"
 _API = f"https://api.github.com/repos/{REPO}/releases/latest"
 _HEADERS = {"User-Agent": "BikeFunk-Updater", "Accept": "application/vnd.github+json"}
+
+RELEASES_PAGE = f"https://github.com/{REPO}/releases"
+
+
+class UpdateError(Exception):
+    """Trägt eine verständliche Meldung für die Oberfläche."""
+
+
+def token_file() -> Path:
+    from .garage import data_dir
+    return data_dir() / "github-token.txt"
+
+
+def read_token() -> str | None:
+    """Optionaler GitHub-Token aus einer eigenen Datei (nie in die App gepackt).
+
+    Für ein privates Repo nötig, damit die App Releases sehen und laden darf –
+    genau wie bei K-Line Studio. Ohne Token bleibt die Update-Prüfung ohne
+    Anmeldung und scheitert bei einem privaten Repo mit „Not Found"."""
+    try:
+        f = token_file()
+        return f.read_text().strip() or None if f.exists() else None
+    except Exception:
+        return None
+
+
+def save_token(token: str) -> None:
+    f = token_file()
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_text((token or "").strip())
+    try:
+        os.chmod(f, 0o600)  # nur für den Nutzer lesbar
+    except Exception:
+        pass
+
+
+def _headers(token: str | None = None, accept: str | None = None) -> dict:
+    h = dict(_HEADERS)
+    if accept:
+        h["Accept"] = accept
+    if token:
+        h["Authorization"] = f"Bearer {token}"
+    return h
 
 
 def _ssl_context() -> ssl.SSLContext:
@@ -68,34 +112,53 @@ def asset_for_platform(assets: list[dict]) -> dict | None:
     return None
 
 
-def fetch_latest(timeout: float = 10.0) -> dict:
-    req = urllib.request.Request(_API, headers=_HEADERS)
+def fetch_latest(token: str | None = None, timeout: float = 10.0) -> dict:
+    req = urllib.request.Request(_API, headers=_headers(token))
     ctx = _ssl_context()
-    with urllib.request.urlopen(req, timeout=timeout, context=ctx) as resp:
-        data = json.load(resp)
+    try:
+        with urllib.request.urlopen(req, timeout=timeout, context=ctx) as resp:
+            data = json.load(resp)
+    except urllib.error.HTTPError as exc:
+        if exc.code == 404:
+            if token:
+                raise UpdateError(
+                    "GitHub findet das Repository nicht. Hat der Token Lesezugriff "
+                    "auf „Bike-Funk\"?") from exc
+            raise UpdateError(
+                "Das Repository ist privat. Lege dafür einen GitHub-Token an "
+                "(Menü „Hilfe → GitHub-Token hinterlegen\")."
+            ) from exc
+        if exc.code in (401, 403):
+            raise UpdateError(
+                "GitHub hat den Zugriff abgelehnt (Token ungültig/abgelaufen oder "
+                "zu viele Anfragen). Später erneut versuchen.") from exc
+        raise UpdateError(f"GitHub-Fehler HTTP {exc.code}.") from exc
     assets = [
-        {"name": a["name"], "url": a["browser_download_url"], "size": a.get("size", 0)}
+        {"name": a["name"], "url": a["browser_download_url"],
+         "api_url": a.get("url"), "size": a.get("size", 0)}
         for a in data.get("assets", [])
     ]
     tag = data.get("tag_name", "")
     return {
         "tag": tag,
         "version": tag.lstrip("vV"),
-        "url": data.get("html_url", ""),
+        "url": data.get("html_url", "") or RELEASES_PAGE,
         "notes": (data.get("body") or "").strip(),
         "assets": assets,
     }
 
 
-def check(current: str = __version__) -> dict | None:
-    """Release-Info, falls eine neuere Version existiert – sonst ``None``."""
-    latest = fetch_latest()
+def check(current: str = __version__, token: str | None = None) -> dict | None:
+    """Release-Info, falls eine neuere Version existiert – sonst ``None``.
+    Wirft ``UpdateError`` mit verständlichem Text bei Zugriffsproblemen."""
+    latest = fetch_latest(token=token)
     if latest["tag"] and is_newer(latest["tag"], current):
         return latest
     return None
 
 
-def download_and_extract(asset: dict, dest_dir: str | Path | None = None, progress=None) -> Path:
+def download_and_extract(asset: dict, token: str | None = None,
+                         dest_dir: str | Path | None = None, progress=None) -> Path:
     """Lädt das Asset (ohne Quarantäne) und entpackt es in einen eigenen Ordner.
     Gibt den Ordner zurück, in dem die entpackte App liegt."""
     dest = Path(dest_dir) if dest_dir else (Path.home() / "Downloads")
@@ -111,7 +174,13 @@ def download_and_extract(asset: dict, dest_dir: str | Path | None = None, progre
 
     tmp = Path(tempfile.mkdtemp(prefix="bikefunk-update-"))
     archive = tmp / label
-    req = urllib.request.Request(asset["url"], headers=_HEADERS)
+    # Privates Repo: das Asset nur über die API-URL mit Token und
+    # Accept: application/octet-stream ladbar. Ohne Token die öffentliche URL.
+    if token and asset.get("api_url"):
+        req = urllib.request.Request(
+            asset["api_url"], headers=_headers(token, accept="application/octet-stream"))
+    else:
+        req = urllib.request.Request(asset["url"], headers=_headers(token))
     ctx = _ssl_context()
     with urllib.request.urlopen(req, timeout=120, context=ctx) as resp, open(archive, "wb") as f:
         total = int(resp.headers.get("Content-Length", 0))

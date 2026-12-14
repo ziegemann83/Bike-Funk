@@ -261,7 +261,7 @@ class Worker(QObject):
         """Prüft im Hintergrund, ob eine neuere Version vorliegt."""
         try:
             from . import updater
-            info = updater.check()
+            info = updater.check(token=updater.read_token())
             if info:
                 self.update_available.emit(info)
             elif not quiet:
@@ -275,7 +275,7 @@ class Worker(QObject):
         """Lädt und entpackt das Update (ohne Quarantäne)."""
         try:
             from . import updater
-            out = updater.download_and_extract(asset)
+            out = updater.download_and_extract(asset, token=updater.read_token())
             installed = None
             try:
                 installed = updater.install_in_place(out)
@@ -982,10 +982,33 @@ class MainWindow(QMainWindow):
         hilfe = bar.addMenu("Hilfe")
         act_update = hilfe.addAction("Nach Updates suchen …")
         act_update.triggered.connect(lambda: self.req_update_check.emit(False))
+        act_token = hilfe.addAction("GitHub-Token hinterlegen …")
+        act_token.triggered.connect(self._set_token)
         act_models = hilfe.addAction("Motorrad-Modelle & Diagnose-Info …")
         act_models.triggered.connect(self._show_models)
         act_about = hilfe.addAction("Über BikeFunk")
         act_about.triggered.connect(self._show_about)
+
+    def _set_token(self) -> None:
+        from . import updater
+        from PySide6.QtWidgets import QInputDialog, QLineEdit
+        current = updater.read_token() or ""
+        hint = (
+            "Weil dein Repository privat ist, braucht die Update-Prüfung einen "
+            "GitHub-Token mit Lesezugriff (Fine-grained Token → Contents: Read).\n\n"
+            "Der Token wird nur lokal gespeichert in:\n"
+            f"{updater.token_file()}\n\n"
+            "Token hier einfügen (leer lassen zum Entfernen):")
+        text, ok = QInputDialog.getText(
+            self, "GitHub-Token hinterlegen", hint, QLineEdit.EchoMode.Password, current)
+        if not ok:
+            return
+        updater.save_token(text)
+        if text.strip():
+            QMessageBox.information(self, "Token gespeichert",
+                                    "Token gespeichert. Prüfe jetzt über »Nach Updates suchen«.")
+        else:
+            QMessageBox.information(self, "Token entfernt", "Der Token wurde entfernt.")
 
     def _show_models(self) -> None:
         from . import models
