@@ -236,3 +236,65 @@ def test_kwp13_read_allowed_but_writes_still_blocked():
     for bad in (b"\x14\xff\xff\xff", b"\x2e\xf1\x90\x00", b"\x31\x01\x02\x03", b"\x10\x03"):
         with pytest.raises(UnsafeRequest):
             check_safe(bad)
+
+
+# --- Erweiterte Sitzung (Opt-in) ----------------------------------------------------
+
+def test_session_gate_only_opens_10_03_and_10_01():
+    # Mit Opt-in erlaubt: genau diese zwei
+    check_safe(b"\x10\x03", allow_session=True)
+    check_safe(b"\x10\x01", allow_session=True)
+    # Ohne Opt-in weiterhin gesperrt
+    with pytest.raises(UnsafeRequest):
+        check_safe(b"\x10\x03")
+    # Auch MIT Opt-in bleibt alles andere gesperrt – inkl. anderer Sitzungen
+    for bad in (b"\x10\x02", b"\x10\x40", b"\x2e\xf1\x90\x00", b"\x14\xff\xff\xff",
+                b"\x31\x01\x02\x03", b"\x27\x01"):
+        with pytest.raises(UnsafeRequest):
+            check_safe(bad, allow_session=True)
+
+
+class _SessionElm:
+    """Fake-ABS: liefert Fehler NUR in erweiterter Sitzung (nach 10 03)."""
+
+    def __init__(self, open_ok=True):
+        self.info = type("I", (), {"is_can": True, "protocol_id": "6"})()
+        self.open_ok = open_ok
+        self.in_session = False
+        self.sent: list[str] = []
+
+    def command(self, cmd, timeout=None):
+        c = cmd.replace(" ", "").upper()
+        if c.startswith("AT"):
+            return []
+        self.sent.append(c)
+        if c == "1003":
+            if not self.open_ok:
+                return ["712037F1011"]      # 7F 10 11 (abgelehnt)
+            self.in_session = True
+            return ["71203500332"]          # 50 03 00 32 (positiv)
+        if c == "1001":
+            self.in_session = False
+            return ["712035001"]            # 50 01 (positiv)
+        if c == "1902FF":
+            if self.in_session:              # nur in Sitzung: 1 Fehler
+                return ["712075902FFC0123408"]
+            return []                        # sonst Schweigen (wie die echte Voge)
+        return [f"712037F{c[:2]}11"]         # sonst 7F .. 11
+
+    def monitor(self, seconds):
+        return []
+
+
+def test_extended_read_opens_session_reads_and_closes():
+    elm = _SessionElm(open_ok=True)
+    hits = Explorer(elm).read_dtcs_extended(_ecu())
+    assert len(hits) == 1
+    assert "1003" in elm.sent and "1001" in elm.sent      # geöffnet UND wieder geschlossen
+    assert elm.sent.index("1003") < elm.sent.index("1902FF") < elm.sent.index("1001")
+
+
+def test_extended_read_aborts_if_session_refused():
+    elm = _SessionElm(open_ok=False)
+    assert Explorer(elm).read_dtcs_extended(_ecu()) == []
+    assert "1902FF" not in elm.sent        # ohne Sitzung wird gar nicht erst gelesen

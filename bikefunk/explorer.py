@@ -85,10 +85,20 @@ def _is_memory_read(req: bytes) -> bool:
     return n_addr >= 1 and n_len >= 1 and len(req) == 2 + n_addr + n_len
 
 
-def check_safe(req: bytes) -> None:
-    """Lässt nur lesende Dienste durch, sonst ``UnsafeRequest``."""
+def check_safe(req: bytes, allow_session: bool = False) -> None:
+    """Lässt nur lesende Dienste durch, sonst ``UnsafeRequest``.
+
+    ``allow_session`` erlaubt ZUSÄTZLICH genau zwei Sitzungsbefehle: ``10 03``
+    (erweiterte Diagnosesitzung öffnen) und ``10 01`` (zurück zur Standardsitzung).
+    Das ist die einzige Ausnahme, und sie muss vom Aufrufer bewusst gesetzt
+    werden – alles andere (Schreiben, Löschen, Freischalten, Flashen, auch jede
+    andere Sitzung wie 10 02) bleibt gesperrt. Gedacht nur für das ausdrückliche
+    Opt-in „ABS-Fehler in erweiterter Sitzung lesen".
+    """
     if not req:
         raise UnsafeRequest("Leere Anfrage")
+    if allow_session and req in (b"\x10\x01", b"\x10\x03"):
+        return
     sid = req[0]
     ok = (
         sid in _OBD_READ
@@ -306,8 +316,8 @@ class Explorer:
         self.elm.command("ATFCSD300000")
         self.elm.command("ATFCSM1")
 
-    def _request(self, req: bytes, timeout: float = 2.0) -> dict[int, list[bytes]]:
-        check_safe(req)  # die einzige Tür zum Steuergerät
+    def _request(self, req: bytes, timeout: float = 2.0, allow_session: bool = False) -> dict[int, list[bytes]]:
+        check_safe(req, allow_session)  # die einzige Tür zum Steuergerät
         if not self._prepared:
             self.prepare()
         try:
@@ -466,6 +476,10 @@ class Explorer:
         self._target(ecu.tx, ecu.rx)
         self.out(f"Fehlerspeicher gründlich prüfen – {ecu.label}")
         self.out("Probiere mehrere Lese-Varianten durch (nur lesend) …")
+        return self._run_dtc_probes(ecu)
+
+    def _run_dtc_probes(self, ecu: Ecu) -> list[tuple[str, str, str]]:
+        """Probiert alle Lese-Varianten aus ``DTC_PROBES`` durch und protokolliert."""
         hits: list[tuple[str, str, str]] = []
         for name, req in DTC_PROBES:
             try:
@@ -498,6 +512,45 @@ class Explorer:
                      "keine der Standard-Anfragen heraus – entweder hat es keine, oder es "
                      "braucht das herstellereigene Protokoll (nicht öffentlich).")
         return uniq
+
+    # --- 4c. ABS-Fehler in erweiterter Sitzung (ausdrückliches Opt-in) ----------------------
+    def read_dtcs_extended(self, ecu: Ecu) -> list[tuple[str, str, str]]:
+        """Öffnet die erweiterte Diagnosesitzung (10 03) und liest dann den Fehlerspeicher.
+
+        NUR für Module wie das ABS, die ihre Fehler in der Standardsitzung nicht
+        herausgeben. Es wird NICHTS geschrieben, gelöscht oder angesteuert – nur
+        die Sitzung umgeschaltet (das gibt mehr Leserechte frei) und am Ende
+        zurück auf Standard. Fällt sowieso von selbst zurück, wenn die Sitzung
+        ausläuft. Der Aufrufer muss das bewusst wollen (Warnabfrage im GUI).
+        """
+        self.prepare()
+        self._target(ecu.tx, ecu.rx)
+        self.out(f"ABS-Fehler in erweiterter Sitzung – {ecu.label}")
+        self.out("Öffne erweiterte Diagnosesitzung (10 03) … (nur lesen, Sitzung läuft von selbst ab)")
+        opened = False
+        try:
+            msgs = self._request(b"\x10\x03", 2.0, allow_session=True).get(ecu.rx, [])
+            if msgs and msgs[0][:1] == b"\x50":
+                opened = True
+                self.out("  Sitzung offen ✓ – lese Fehlerspeicher …")
+            elif msgs and msgs[0][:1] == b"\x7f":
+                why = describe_response(b"\x10\x03", msgs[0])
+                self.out(f"  Sitzung abgelehnt: {why}")
+                self.out("  → Dieses Steuergerät öffnet die erweiterte Sitzung nicht (oder nur "
+                         "nach Freischaltung). Mehr geht ohne das herstellereigene Tool nicht.")
+                return []
+            else:
+                self.out("  Keine Antwort auf die Sitzungsanfrage – breche ab.")
+                return []
+            hits = self._run_dtc_probes(ecu)
+            return hits
+        finally:
+            if opened:
+                try:
+                    self._request(b"\x10\x01", 2.0, allow_session=True)
+                    self.out("Zurück auf Standardsitzung (10 01).")
+                except (ELMError, UnsafeRequest):
+                    pass
 
     # --- Auto-Scan: alle Steuergeräte suchen und auslesen (nur lesend) ----------------------
     def auto_scan(self, progress: Callable[[int, int], None] | None = None) -> AutoScan:

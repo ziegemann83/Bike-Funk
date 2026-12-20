@@ -77,6 +77,10 @@ Für Motorräder ohne öffentliche Doku, z. B. Voge, gibt es den Tab **Testmodus
 - **Fehler gründlich suchen:** probiert für ein Steuergerät mehrere Lese-Varianten durch
   (UDS 19 mit verschiedenen Status-Masken, KWP 18/17/13) und protokolliert, worauf es reagiert –
   für ABS/Cockpit, die ihre Fehler nicht über die Standard-Anfrage herausgeben. Rein lesend.
+- **ABS-Fehler (erweiterte Sitzung):** ausdrückliches Opt-in mit Warnabfrage. Öffnet kurz die
+  erweiterte Diagnosesitzung (`10 03`), um den Fehlerspeicher von Modulen zu lesen, die ihn in der
+  Standardsitzung sperren (typisch beim Bosch-ABS), und schaltet danach auf `10 01` zurück. Es wird
+  weiterhin **nur gelesen**; `check_safe` gibt genau `10 03`/`10 01` frei, sonst nichts.
 - **Eigene Anfrage:** Hex-Bytes an das gewählte Steuergerät senden.
 
 **Sicherheitssperre:** Jede Anfrage läuft durch `check_safe` in `bikefunk/explorer.py`. Erlaubt sind nur

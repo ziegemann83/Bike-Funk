@@ -252,6 +252,8 @@ class Worker(QObject):
                 ex.read_dtcs(job["ecu"])
             elif op == "probe":
                 ex.probe_dtcs(job["ecu"])
+            elif op == "extended":
+                ex.read_dtcs_extended(job["ecu"])
             elif op == "custom":
                 ex.custom(job["ecu"], job["request"])
         except UnsafeRequest as exc:
@@ -678,8 +680,15 @@ class MainWindow(QMainWindow):
             "– gut für ABS/Cockpit, die ihre Fehler nicht über die Standard-Anfrage herausgeben. Nur lesend."
         )
         self.probe_btn.clicked.connect(lambda: self._explore({"op": "probe"}, needs_ecu=True))
+        self.ext_btn = QPushButton("ABS-Fehler (erweiterte Sitzung) …")
+        self.ext_btn.setToolTip(
+            "Öffnet kurz die erweiterte Diagnosesitzung (10 03), um den Fehlerspeicher von "
+            "ABS/Cockpit zu lesen, der sonst gesperrt ist. Nur lesen – nichts wird geschrieben "
+            "oder gelöscht. Mit Warnhinweis."
+        )
+        self.ext_btn.clicked.connect(self._read_abs_extended)
         row2.addWidget(QLabel("Steuergerät:"))
-        for x in (self.ecu_box, self.id_btn, self.udsdtc_btn, self.probe_btn):
+        for x in (self.ecu_box, self.id_btn, self.udsdtc_btn, self.probe_btn, self.ext_btn):
             row2.addWidget(x)
         row2.addStretch()
         lay.addLayout(row2)
@@ -701,7 +710,7 @@ class MainWindow(QMainWindow):
         save = QPushButton("Ergebnisse speichern …")
         save.clicked.connect(self._save_explore)
         lay.addWidget(save, alignment=Qt.AlignmentFlag.AlignLeft)
-        self.explore_buttons = [self.mon_btn, self.scan_btn, self.auto_btn, self.id_btn, self.udsdtc_btn, self.probe_btn, self.send_btn]
+        self.explore_buttons = [self.mon_btn, self.scan_btn, self.auto_btn, self.id_btn, self.udsdtc_btn, self.probe_btn, self.ext_btn, self.send_btn]
         return w
 
     def _explore(self, job: dict, needs_ecu: bool = False) -> None:
@@ -728,6 +737,27 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, "Testmodus", msg)
             return
         self._explore({"op": "custom", "request": text}, needs_ecu=True)
+
+    def _read_abs_extended(self) -> None:
+        ecu = self.ecu_box.currentData()
+        if ecu is None:
+            QMessageBox.information(self, "Testmodus", "Bitte zuerst „Steuergeräte suchen“.")
+            return
+        answer = QMessageBox.warning(
+            self,
+            "Erweiterte Sitzung öffnen?",
+            f"Für {ecu.label} wird kurz die erweiterte Diagnosesitzung geöffnet (10 03), "
+            "um den Fehlerspeicher zu lesen.\n\n"
+            "• Es wird NUR gelesen – nichts geschrieben, gelöscht oder angesteuert.\n"
+            "• Die Sitzung ändert kurz den Zustand des Steuergeräts: Bei manchen ABS kann "
+            "dabei die ABS-Warnlampe angehen oder das ABS kurz inaktiv sein.\n"
+            "• Die Sitzung läuft automatisch wieder auf Standard zurück.\n\n"
+            "Am besten im Stand ausführen (nicht während der Fahrt). Fortfahren?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if answer == QMessageBox.StandardButton.Yes:
+            self._explore({"op": "extended", "ecu": ecu})
 
     @Slot(str)
     def _explore_print(self, text: str) -> None:
