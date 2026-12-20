@@ -138,3 +138,43 @@ def test_requires_can():
     ex, _, _ = explorer("5")
     with pytest.raises(ELMError, match="CAN"):
         ex.scan()
+
+
+# --- Scan-Dedup: billiger Klon antwortet überall (echter Voge-Fall) -----------------
+
+class _CloneElm:
+    """Fake-ELM wie ein billiger Klon: das Motorsteuergerät (7E8) antwortet auf
+    JEDE Sendeadresse; ein zweites Modul (712) antwortet nur einmal."""
+
+    def __init__(self):
+        self.info = type("I", (), {"is_can": True, "protocol_id": "6"})()
+        self._hdr = "7DF"
+
+    def command(self, cmd, timeout=None):
+        c = cmd.replace(" ", "").upper()
+        if c.startswith("ATSH"):
+            self._hdr = c[4:]
+            return []
+        if c.startswith("AT"):
+            return []
+        if c == "3E00":  # Tester Present
+            lines = ["7E8027E00"]
+            if self._hdr == "7B3":
+                lines.append("712027E00")
+            return lines
+        return []
+
+    def monitor(self, seconds):
+        return []
+
+
+def test_scan_dedupes_broadcasting_engine_into_real_ecus():
+    exp = Explorer(_CloneElm())
+    ecus = exp.scan()
+    rxs = sorted(e.rx for e in ecus)
+    # Trotz 247 Sendeadressen nur ZWEI echte Antwortende – nicht hunderte Geister.
+    assert rxs == [0x712, 0x7E8]
+    by_rx = {e.rx: e for e in ecus}
+    assert by_rx[0x7E8].tx == 0x7E0       # genormtes Motorsteuergerät
+    assert by_rx[0x712].tx == 0x710       # zweites Modul (ABS-typische Adresse)
+    assert "ABS" in by_rx[0x712].label

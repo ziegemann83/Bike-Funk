@@ -288,12 +288,31 @@ class Explorer:
         return analyze(cap)
 
     # --- 2. Steuergeräte suchen ------------------------------------------------------------
+    @staticmethod
+    def _guess_request_id(rx: int, header: int) -> int:
+        """Schätzt die Sende-ID eines Steuergeräts aus seiner Antwort-ID.
+
+        Die Antwort-ID (rx) steht fest; die passende Sende-ID folgt meist einem
+        festen Muster: genormtes OBD nutzt rx − 8 (7E8 ← 7E0), viele
+        Hersteller-Module rx − 2 (712 ← 710). Passt keins, bleibt es bei der
+        Adresse, die die Antwort ausgelöst hat.
+        """
+        if 0x7E8 <= rx <= 0x7EF:
+            return rx - 8
+        if (rx & 0xF) and ((rx - 2) & 0xF) == 0:
+            return rx - 2
+        return header
+
     def scan(self, start: int = 0x700, end: int = 0x7F7, progress: Callable[[int, int], None] | None = None) -> list[Ecu]:
         """Fragt jede Sendeadresse mit 'Tester Present' (3E 00) und OBD-0100 an."""
         self.prepare()
         self.elm.command("ATST19")  # ~100 ms warten je Adresse
         self.elm.command("ATCM700")  # alle Antworten 7xx durchlassen
         self.elm.command("ATCF700")
+        # Schlüssel ist die ANTWORT-ID (rx): ein Antwortender ist genau ein Gerät.
+        # Viele billige ELM327-Klone lassen das Motorsteuergerät auf JEDE Sendeadresse
+        # antworten – würde man je Sendeadresse zählen, kämen hunderte Geister-Geräte
+        # heraus. Über die Antwort-ID taucht jedes Steuergerät nur einmal auf.
         found: dict[int, Ecu] = {}
         ids = [i for i in range(start, end + 1) if i != 0x7DF]
         self.out(f"Suche Steuergeräte auf {ids[0]:03X}–{ids[-1]:03X} ({len(ids)} Adressen) …")
@@ -301,6 +320,7 @@ class Explorer:
             if progress:
                 progress(n + 1, len(ids))
             self.elm.command(f"ATSH{tx:03X}")
+            got = False
             for req in (b"\x3e\x00", b"\x01\x00"):
                 check_safe(req)
                 try:
@@ -310,14 +330,18 @@ class Explorer:
                 except ELMError:
                     continue
                 for rx, msgs in parse_can_lines(lines).items():
-                    if rx == tx or tx in found:
+                    if rx == tx:  # reiner Echo-Rahmen
                         continue
-                    found[tx] = Ecu(tx, rx, f"{req.hex(' ').upper()} → {describe_response(req, msgs[0])}")
-                if tx in found:
+                    got = True
+                    if rx in found:  # dieser Antwortende ist schon erfasst
+                        continue
+                    found[rx] = Ecu(self._guess_request_id(rx, tx), rx,
+                                    f"{req.hex(' ').upper()} → {describe_response(req, msgs[0])}")
+                if got:
                     break
         self.elm.command("ATST32")
         self.elm.command("ATAR")
-        ecus = list(found.values())
+        ecus = sorted(found.values(), key=lambda e: e.rx)
         self.out(f"{len(ecus)} Steuergerät(e) gefunden:" if ecus else "Kein Steuergerät hat geantwortet.")
         for e in ecus:
             self.out(f"  {e.label}   ({e.answer})")

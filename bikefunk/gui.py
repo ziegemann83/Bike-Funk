@@ -60,7 +60,7 @@ from .elm327 import ELM327, NoData
 from .explorer import Ecu, Explorer, UnsafeRequest, check_safe
 from .obd import OBD, PIDS
 from .simulator import SimulatorTransport
-from .transport import SerialTransport, TcpTransport, list_serial_ports
+from .transport import SerialTransport, TcpTransport, TransportTimeout, list_serial_ports
 
 SIMULATOR = "__sim__"
 WIFI = "__wifi__"
@@ -147,6 +147,11 @@ class Worker(QObject):
                 out.append(self.obd.read_pid(pid))
             except NoData:
                 continue
+            except TransportTimeout:
+                # Kein harter Fehler: Motorrad antwortet gerade nicht (Zündung aus?)
+                # oder der Adapter hat einen Rahmen verschluckt. Diese Runde abbrechen,
+                # die Oberfläche zählt die Aussetzer und hält sauber an.
+                break
             except Exception as exc:
                 self.failed.emit(f"Live-Daten unterbrochen: {exc}")
                 break
@@ -401,6 +406,7 @@ class MainWindow(QMainWindow):
         self.gauges: dict[int, Gauge] = {}
         self.polling = False
         self.busy = False
+        self._live_misses = 0
         self.garage = Garage()
         self.vehicle_key: str | None = None
         self.csv_logger: CsvLogger | None = None
@@ -1223,6 +1229,7 @@ class MainWindow(QMainWindow):
             self._stop_live()
         else:
             self.polling = True
+            self._live_misses = 0
             self.live_btn.setText("Live-Daten stoppen")
             self.timer.start()
 
@@ -1239,6 +1246,20 @@ class MainWindow(QMainWindow):
     @Slot(list)
     def _on_readings(self, readings: list) -> None:
         self.busy = False
+        if readings:
+            self._live_misses = 0
+        elif self.polling:
+            # Mehrere leere Runden hintereinander = Fahrzeug antwortet nicht mehr.
+            self._live_misses += 1
+            if self._live_misses >= 4:
+                self._stop_live()
+                self.status_lbl.setText("Fahrzeug antwortet nicht – Zündung an?")
+                self._append_log(
+                    "Live-Daten angehalten: keine Antwort mehr vom Fahrzeug "
+                    "(Zündung aus, Motor abgestellt oder Adapter kurz weg). "
+                    "Verbindung bleibt bestehen – einfach wieder auf „Live-Daten starten“."
+                )
+                return
         for r in readings:
             if r.pid in self.gauges:
                 self.gauges[r.pid].show_reading(r.text, r.value)
