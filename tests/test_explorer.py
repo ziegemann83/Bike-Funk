@@ -7,6 +7,7 @@ from bikefunk.explorer import (
     Explorer,
     UnsafeRequest,
     check_safe,
+    decode_status,
     parse_can_lines,
 )
 from bikefunk.obd import OBD
@@ -178,3 +179,60 @@ def test_scan_dedupes_broadcasting_engine_into_real_ecus():
     assert by_rx[0x7E8].tx == 0x7E0       # genormtes Motorsteuergerät
     assert by_rx[0x712].tx == 0x710       # zweites Modul (ABS-typische Adresse)
     assert "ABS" in by_rx[0x712].label
+
+
+# --- Fehler gründlich suchen (probe_dtcs) -------------------------------------------
+
+class _ModuleElm:
+    """Fake-ELM mit EINEM Nicht-OBD-Modul (rx 712). Antwortet nur auf eine
+    bestimmte Lese-Variante positiv, auf den Rest mit 7F (nicht unterstützt)."""
+
+    def __init__(self, answers: dict[str, str]):
+        self.info = type("I", (), {"is_can": True, "protocol_id": "6"})()
+        self.answers = answers  # request-hex -> response-frame-hex (ohne CAN-ID)
+
+    def command(self, cmd, timeout=None):
+        c = cmd.replace(" ", "").upper()
+        if c.startswith("AT"):
+            return []
+        frame = self.answers.get(c)
+        if frame is None:
+            # unbekannt -> 7F <sid> 11 (serviceNotSupported)
+            sid = c[:2]
+            frame = f"037F{sid}11"
+        return [f"712{frame}"]
+
+    def monitor(self, seconds):
+        return []
+
+
+def _ecu():
+    return Ecu(0x710, 0x712, "gefunden")
+
+
+def test_probe_finds_dtcs_via_uds():
+    # UDS 19 02 FF positiv: 59 02 FF  + 1 DTC (3 Byte) + Status 08
+    elm = _ModuleElm({"1902FF": "075902FFC0123408"})
+    hits = Explorer(elm).probe_dtcs(_ecu())
+    assert len(hits) == 1
+    assert hits[0][1] == decode_status(0x08)  # "bestätigt"
+
+
+def test_probe_falls_back_to_kwp():
+    # UDS scheitert, KWP 18 00 FF 00 liefert: 58 01 + DTC(12 34) + Status 08
+    elm = _ModuleElm({"1800FF00": "0558011234 08".replace(" ", "")})
+    hits = Explorer(elm).probe_dtcs(_ecu())
+    assert len(hits) == 1
+
+
+def test_probe_reports_nothing_when_module_is_silent():
+    elm = _ModuleElm({})  # alles 7F
+    assert Explorer(elm).probe_dtcs(_ecu()) == []
+
+
+def test_kwp13_read_allowed_but_writes_still_blocked():
+    check_safe(b"\x13")            # Fehlercodes lesen (KWP) – erlaubt
+    check_safe(b"\x17\xff\x00")    # Fehlerstatus lesen – erlaubt
+    for bad in (b"\x14\xff\xff\xff", b"\x2e\xf1\x90\x00", b"\x31\x01\x02\x03", b"\x10\x03"):
+        with pytest.raises(UnsafeRequest):
+            check_safe(bad)

@@ -74,10 +74,13 @@ Für Motorräder ohne öffentliche Doku, z. B. Voge, gibt es den Tab **Testmodus
 - **Identifikation lesen:** Standard-Kennungen (UDS 22 F18x/F19x, sonst KWP 1A): Teilenummer,
   Software-Version, Zulieferer, FIN …
 - **Fehlerspeicher lesen:** UDS 19 02 bzw. KWP 18, auch für Steuergeräte ohne OBD, z. B. das ABS.
+- **Fehler gründlich suchen:** probiert für ein Steuergerät mehrere Lese-Varianten durch
+  (UDS 19 mit verschiedenen Status-Masken, KWP 18/17/13) und protokolliert, worauf es reagiert –
+  für ABS/Cockpit, die ihre Fehler nicht über die Standard-Anfrage herausgeben. Rein lesend.
 - **Eigene Anfrage:** Hex-Bytes an das gewählte Steuergerät senden.
 
 **Sicherheitssperre:** Jede Anfrage läuft durch `check_safe` in `bikefunk/explorer.py`. Erlaubt sind nur
-lesende Dienste (OBD 01/02/03/06/07/09/0A, UDS 22/19/3E, KWP 1A/21/18/17). Gesperrt sind unter anderem
+lesende Dienste (OBD 01/02/03/06/07/09/0A, UDS 22/19/3E, KWP 1A/21/18/17/13). Gesperrt sind unter anderem
 Löschen (04/14), Sitzungswechsel (10), Reset (11), Freischaltung (27), Schreiben (2E/3B/3D),
 Aktortests (2F/30/31) und Flashen (34–37). Danach wird der Adapter automatisch auf OBD zurückgestellt.
 Ergebnisse lassen sich als Text speichern, um sie später auszuwerten.

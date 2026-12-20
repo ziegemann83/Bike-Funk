@@ -250,6 +250,8 @@ class Worker(QObject):
                 self.explore_ident.emit(job["ecu"].label, {f"{k:04X}": v for k, v in ident.items()})
             elif op == "dtcs":
                 ex.read_dtcs(job["ecu"])
+            elif op == "probe":
+                ex.probe_dtcs(job["ecu"])
             elif op == "custom":
                 ex.custom(job["ecu"], job["request"])
         except UnsafeRequest as exc:
@@ -670,8 +672,14 @@ class MainWindow(QMainWindow):
         self.id_btn.clicked.connect(lambda: self._explore({"op": "identify"}, needs_ecu=True))
         self.udsdtc_btn = QPushButton("Fehlerspeicher lesen")
         self.udsdtc_btn.clicked.connect(lambda: self._explore({"op": "dtcs"}, needs_ecu=True))
+        self.probe_btn = QPushButton("Fehler gründlich suchen")
+        self.probe_btn.setToolTip(
+            "Probiert für dieses Steuergerät viele Lese-Varianten durch (UDS 19, KWP 18/17/13) "
+            "– gut für ABS/Cockpit, die ihre Fehler nicht über die Standard-Anfrage herausgeben. Nur lesend."
+        )
+        self.probe_btn.clicked.connect(lambda: self._explore({"op": "probe"}, needs_ecu=True))
         row2.addWidget(QLabel("Steuergerät:"))
-        for x in (self.ecu_box, self.id_btn, self.udsdtc_btn):
+        for x in (self.ecu_box, self.id_btn, self.udsdtc_btn, self.probe_btn):
             row2.addWidget(x)
         row2.addStretch()
         lay.addLayout(row2)
@@ -693,7 +701,7 @@ class MainWindow(QMainWindow):
         save = QPushButton("Ergebnisse speichern …")
         save.clicked.connect(self._save_explore)
         lay.addWidget(save, alignment=Qt.AlignmentFlag.AlignLeft)
-        self.explore_buttons = [self.mon_btn, self.scan_btn, self.auto_btn, self.id_btn, self.udsdtc_btn, self.send_btn]
+        self.explore_buttons = [self.mon_btn, self.scan_btn, self.auto_btn, self.id_btn, self.udsdtc_btn, self.probe_btn, self.send_btn]
         return w
 
     def _explore(self, job: dict, needs_ecu: bool = False) -> None:

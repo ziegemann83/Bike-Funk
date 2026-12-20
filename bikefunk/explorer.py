@@ -48,6 +48,24 @@ BLOCKED = {
 UDS_19 = b"\x19\x02\xff"
 KWP_18 = b"\x18\x00\xff\x00"
 
+# Lese-Varianten, um den Fehlerspeicher eines Nicht-OBD-Moduls (ABS, Cockpit …)
+# aus der Reserve zu locken. Verschiedene Steuergeräte rücken ihre Fehler über
+# ganz unterschiedliche Dienste heraus; wir probieren der Reihe nach durch.
+# ALLE sind rein lesend und laufen zusätzlich durch ``check_safe``.
+DTC_PROBES: list[tuple[str, bytes]] = [
+    ("UDS 19 02 FF – Fehler nach Status (alle)", b"\x19\x02\xff"),
+    ("UDS 19 02 AF – Fehler (aktiv/bestätigt/Warnlampe)", b"\x19\x02\xaf"),
+    ("UDS 19 02 08 – bestätigte Fehler", b"\x19\x02\x08"),
+    ("UDS 19 0A – alle unterstützten Fehler", b"\x19\x0a"),
+    ("UDS 19 01 FF – Anzahl der Fehler", b"\x19\x01\xff"),
+    ("UDS 19 03 – Snapshot-/Umweltdaten-Liste", b"\x19\x03"),
+    ("KWP 18 00 FF 00 – Fehler nach Status (alle Gruppen)", b"\x18\x00\xff\x00"),
+    ("KWP 18 02 FF 00 – Fehler nach Status", b"\x18\x02\xff\x00"),
+    ("KWP 18 00 00 00 – alle Fehler", b"\x18\x00\x00\x00"),
+    ("KWP 13 – Fehlercodes lesen (älteres Protokoll)", b"\x13"),
+    ("KWP 17 FF 00 – Fehlerstatus lesen", b"\x17\xff\x00"),
+]
+
 _OBD_READ = {0x01, 0x02, 0x03, 0x06, 0x07, 0x09, 0x0A}
 _UDS_19_READ = {0x01, 0x02, 0x03, 0x04, 0x06, 0x0A}
 
@@ -78,7 +96,7 @@ def check_safe(req: bytes) -> None:
         or (sid == 0x19 and len(req) >= 2 and req[1] in _UDS_19_READ)  # ReadDTCInformation
         or _is_memory_read(req)  # ReadMemoryByAddress (nur lesen)
         or (sid == 0x3E and req[1:] in (b"\x00", b"\x80"))  # TesterPresent
-        or sid in (0x1A, 0x21, 0x17)  # KWP: Ident lesen, Daten lesen, DTC-Status lesen
+        or sid in (0x1A, 0x21, 0x17, 0x13)  # KWP: Ident/Daten/DTC-Status/DTC lesen
         or (sid == 0x18 and len(req) >= 2)  # KWP: DTC nach Status lesen
     )
     if not ok:
@@ -155,6 +173,35 @@ def decode_status(status: int) -> str:
     if status & 0x80:
         flags.append("Warnlampe an")
     return ", ".join(flags) or f"Status {status:02X}"
+
+
+def parse_dtc_response(req: bytes, resp: bytes) -> list[tuple[str, str, str]]:
+    """Liest Fehlercodes aus einer positiven Antwort – egal welcher Dienst.
+
+    Versteht UDS 19 (59 02 / 59 0A, je 4 Byte: 3 DTC + Status) und KWP 18/13
+    (58 / 53, je 3 Byte: 2 DTC + Status). Alles andere ergibt eine leere Liste –
+    der Aufrufer zeigt dann die Rohantwort.
+    """
+    out: list[tuple[str, str, str]] = []
+    if not resp:
+        return out
+    sid = req[0]
+    if resp[0] == 0x59 and req[1:2] == resp[1:2] and req[1] in (0x02, 0x0A):
+        recs = resp[3:]  # 1 Byte Status-Maske überspringen
+        for i in range(0, len(recs) - 3, 4):
+            code = decode_dtc(recs[i], recs[i + 1])
+            out.append((f"{code}-{recs[i + 2]:02X}", decode_status(recs[i + 3]), describe(code)))
+    elif sid == 0x18 and resp[0] == 0x58:
+        recs = resp[2:]  # 1 Byte Anzahl überspringen
+        for i in range(0, len(recs) - 2, 3):
+            code = decode_dtc(recs[i], recs[i + 1])
+            out.append((code, decode_status(recs[i + 2]), describe(code)))
+    elif sid == 0x13 and resp[0] == 0x53:
+        recs = resp[2:]  # 1 Byte Anzahl überspringen
+        for i in range(0, len(recs) - 2, 3):
+            code = decode_dtc(recs[i], recs[i + 1])
+            out.append((code, decode_status(recs[i + 2]), describe(code)))
+    return out
 
 
 # --- Ergebnisse ----------------------------------------------------------------------------
@@ -406,6 +453,51 @@ class Explorer:
         if not found:
             self.out("  Keine Fehler gespeichert (oder Steuergerät liefert keine).")
         return found
+
+    # --- 4b. Fehlerspeicher gründlich prüfen (mehrere Varianten) ----------------------------
+    def probe_dtcs(self, ecu: Ecu) -> list[tuple[str, str, str]]:
+        """Probiert viele Lese-Varianten durch, um an den Fehlerspeicher zu kommen.
+
+        Gedacht für Nicht-OBD-Module wie ABS oder Cockpit, die ihre Fehler über
+        unterschiedliche Dienste herausgeben. Jede Variante wird protokolliert –
+        so sieht man, worauf das Steuergerät überhaupt reagiert. Rein lesend.
+        """
+        self.prepare()
+        self._target(ecu.tx, ecu.rx)
+        self.out(f"Fehlerspeicher gründlich prüfen – {ecu.label}")
+        self.out("Probiere mehrere Lese-Varianten durch (nur lesend) …")
+        hits: list[tuple[str, str, str]] = []
+        for name, req in DTC_PROBES:
+            try:
+                check_safe(req)
+            except UnsafeRequest:
+                continue
+            msgs = self._request(req, 3.0).get(ecu.rx, [])
+            if not msgs:
+                self.out(f"  {name}: keine Antwort")
+                continue
+            m = msgs[0]
+            dtcs = parse_dtc_response(req, m)
+            if dtcs:
+                self.out(f"  {name}: {len(dtcs)} Fehler ✓")
+                for code, status, desc in dtcs:
+                    self.out(f"     {code}  [{status}]  {desc}")
+                    sol = solution(code)
+                    if sol:
+                        self.out(f"       Lösungsvorschlag: {sol}")
+                hits.extend(dtcs)
+            elif m[:1] == b"\x7f":
+                self.out(f"  {name}: {describe_response(req, m)}")
+            else:
+                self.out(f"  {name}: Antwort {m.hex(' ').upper()[:48]}")
+        uniq = list(dict.fromkeys(hits))
+        if uniq:
+            self.out(f"→ {len(uniq)} Fehler gefunden.")
+        else:
+            self.out("→ Kein lesbarer Fehlerspeicher. Dieses Modul gibt seine Fehler über "
+                     "keine der Standard-Anfragen heraus – entweder hat es keine, oder es "
+                     "braucht das herstellereigene Protokoll (nicht öffentlich).")
+        return uniq
 
     # --- Auto-Scan: alle Steuergeräte suchen und auslesen (nur lesend) ----------------------
     def auto_scan(self, progress: Callable[[int, int], None] | None = None) -> AutoScan:
