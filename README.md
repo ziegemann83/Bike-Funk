@@ -81,6 +81,11 @@ Für Motorräder ohne öffentliche Doku, z. B. Voge, gibt es den Tab **Testmodus
   erweiterte Diagnosesitzung (`10 03`), um den Fehlerspeicher von Modulen zu lesen, die ihn in der
   Standardsitzung sperren (typisch beim Bosch-ABS), und schaltet danach auf `10 01` zurück. Es wird
   weiterhin **nur gelesen**; `check_safe` gibt genau `10 03`/`10 01` frei, sonst nichts.
+- **ABS tief prüfen (experimentell):** letzter Leseversuch, wenn ein Modul auf die erweiterte Sitzung
+  gar nicht reagiert. Probiert nacheinander funktionale Adressierung (`7DF`) und physische
+  Adressierung – jeweils mit längerem Timing und TesterPresent-Keepalive. Hilft gegen billige
+  ELM327-Klone, die Mehrfachrahmen oder die Sitzung von Zusatzmodulen nicht sauber hinbekommen.
+  Rein lesend; schaltet am Ende Sitzung und Timing zurück.
 - **Eigene Anfrage:** Hex-Bytes an das gewählte Steuergerät senden.
 
 **Sicherheitssperre:** Jede Anfrage läuft durch `check_safe` in `bikefunk/explorer.py`. Erlaubt sind nur

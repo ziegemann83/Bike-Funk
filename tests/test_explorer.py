@@ -298,3 +298,67 @@ def test_extended_read_aborts_if_session_refused():
     elm = _SessionElm(open_ok=False)
     assert Explorer(elm).read_dtcs_extended(_ecu()) == []
     assert "1902FF" not in elm.sent        # ohne Sitzung wird gar nicht erst gelesen
+
+
+class _DeepElm:
+    """Fake-ABS: erweiterte Sitzung öffnet NUR über funktionale Adressierung (7DF).
+
+    Bildet die echte Voge nach: physische Adressierung bekommt keine Antwort auf
+    10 03, funktionale schon. Verfolgt Header und Timing, um die Versuchslogik zu prüfen.
+    """
+
+    def __init__(self, open_header="7DF"):
+        self.info = type("I", (), {"is_can": True, "protocol_id": "6"})()
+        self.open_header = open_header
+        self.header = None
+        self.in_session = False
+        self.st = None
+        self.sent: list[tuple] = []
+
+    def command(self, cmd, timeout=None):
+        c = cmd.replace(" ", "").upper()
+        if c.startswith("ATSH"):
+            self.header = c[4:]
+            return []
+        if c.startswith("ATST"):
+            self.st = c[4:]
+            return []
+        if c.startswith("AT"):
+            return []
+        self.sent.append((self.header, c))
+        if c == "1003":
+            if self.header == self.open_header:
+                self.in_session = True
+                return ["71203500332"]       # 50 03 … (positiv)
+            return []                         # falsche Adressierung: Schweigen
+        if c == "1001":
+            self.in_session = False
+            return ["712035001"]
+        if c == "3E00":
+            return ["712037E00"]
+        if c == "1902FF":
+            if self.in_session:
+                return ["712075902FFC0123408"]   # 1 Fehler, nur in Sitzung
+            return []
+        return []                              # sonst keine Antwort
+
+    def monitor(self, seconds):
+        return []
+
+
+def test_deep_probe_opens_via_functional_addressing():
+    elm = _DeepElm(open_header="7DF")
+    hits = Explorer(elm).deep_probe_dtcs(_ecu())
+    assert len(hits) == 1
+    headers_1003 = [h for (h, c) in elm.sent if c == "1003"]
+    assert "7DF" in headers_1003                 # funktional wurde probiert und öffnete
+    assert any(c == "3E00" for (_h, c) in elm.sent)   # Keepalive gesendet
+    assert any(c == "1001" for (_h, c) in elm.sent)   # Sitzung wieder geschlossen
+    assert elm.st == "32"                        # Timing am Ende zurückgesetzt
+
+
+def test_deep_probe_empty_when_module_never_opens():
+    elm = _DeepElm(open_header="NONE")           # öffnet unter keiner Adressierung
+    assert Explorer(elm).deep_probe_dtcs(_ecu()) == []
+    assert elm.st == "32"                         # Timing trotzdem zurückgesetzt
+    assert "1902FF" not in [c for (_h, c) in elm.sent]   # ohne Sitzung kein Lesen

@@ -514,6 +514,31 @@ class Explorer:
         return uniq
 
     # --- 4c. ABS-Fehler in erweiterter Sitzung (ausdrückliches Opt-in) ----------------------
+    def _open_session(self, ecu: Ecu) -> bool:
+        """Öffnet die erweiterte Diagnosesitzung (10 03). True, wenn offen.
+
+        Schaltet nur die Sitzung um (mehr Leserechte) – es wird nichts geschrieben.
+        Das Ergebnis wird protokolliert.
+        """
+        req = b"\x10\x03"
+        msgs = self._request(req, 2.0, allow_session=True).get(ecu.rx, [])
+        if msgs and msgs[0][:1] == b"\x50":
+            self.out("  Sitzung offen ✓")
+            return True
+        if msgs and msgs[0][:1] == b"\x7f":
+            self.out(f"  Sitzung abgelehnt: {describe_response(req, msgs[0])}")
+        else:
+            self.out("  Keine Antwort auf die Sitzungsanfrage.")
+        return False
+
+    def _close_session(self, ecu: Ecu) -> None:
+        """Zurück auf die Standardsitzung (10 01). Fehler werden geschluckt."""
+        try:
+            self._request(b"\x10\x01", 2.0, allow_session=True)
+            self.out("Zurück auf Standardsitzung (10 01).")
+        except (ELMError, UnsafeRequest):
+            pass
+
     def read_dtcs_extended(self, ecu: Ecu) -> list[tuple[str, str, str]]:
         """Öffnet die erweiterte Diagnosesitzung (10 03) und liest dann den Fehlerspeicher.
 
@@ -527,30 +552,67 @@ class Explorer:
         self._target(ecu.tx, ecu.rx)
         self.out(f"ABS-Fehler in erweiterter Sitzung – {ecu.label}")
         self.out("Öffne erweiterte Diagnosesitzung (10 03) … (nur lesen, Sitzung läuft von selbst ab)")
-        opened = False
+        if not self._open_session(ecu):
+            self.out("  → Dieses Steuergerät öffnet die erweiterte Sitzung nicht (oder nur "
+                     "nach Freischaltung). Versuche es mit „ABS tief prüfen“ – sonst geht es "
+                     "nur mit dem herstellereigenen Tool.")
+            return []
         try:
-            msgs = self._request(b"\x10\x03", 2.0, allow_session=True).get(ecu.rx, [])
-            if msgs and msgs[0][:1] == b"\x50":
-                opened = True
-                self.out("  Sitzung offen ✓ – lese Fehlerspeicher …")
-            elif msgs and msgs[0][:1] == b"\x7f":
-                why = describe_response(b"\x10\x03", msgs[0])
-                self.out(f"  Sitzung abgelehnt: {why}")
-                self.out("  → Dieses Steuergerät öffnet die erweiterte Sitzung nicht (oder nur "
-                         "nach Freischaltung). Mehr geht ohne das herstellereigene Tool nicht.")
-                return []
-            else:
-                self.out("  Keine Antwort auf die Sitzungsanfrage – breche ab.")
-                return []
-            hits = self._run_dtc_probes(ecu)
-            return hits
+            self.out("  lese Fehlerspeicher …")
+            return self._run_dtc_probes(ecu)
         finally:
-            if opened:
+            self._close_session(ecu)
+
+    # --- 4d. ABS tief prüfen (experimentell): andere Adressierung, Timing, Keepalive --------
+    def deep_probe_dtcs(self, ecu: Ecu) -> list[tuple[str, str, str]]:
+        """Letzter Leseversuch, wenn das Modul auf die Sitzung gar nicht reagiert.
+
+        Billige ELM327-Klone bekommen die erweiterte Sitzung oder die Mehrfach­rahmen-
+        Antwort eines Zusatzmoduls oft nicht sauber hin. Dieser Versuch probiert
+        nacheinander funktionale Adressierung (7DF) und physische Adressierung –
+        jeweils mit längerem Timing und TesterPresent-Keepalive. Alles rein lesend;
+        nur die Sitzung wird umgeschaltet und am Ende zurückgestellt.
+        """
+        self.prepare()
+        self.out(f"ABS tief prüfen (experimentell) – {ecu.label}")
+        self.out("Probiere alternative Adressierung, längeres Timing und Sitzungs-Keepalive "
+                 "(nur lesend) …")
+        try:
+            self.elm.command("ATST96")  # ~600 ms je Anfrage warten (statt ~200 ms)
+        except ELMError:
+            pass
+        hits: list[tuple[str, str, str]] = []
+        attempts = (
+            ("A – funktionale Adressierung (7DF)", 0x7DF),
+            ("B – physische Adressierung", ecu.tx),
+        )
+        try:
+            for label, tx in attempts:
+                if hits:
+                    break
+                self.out(f"  Versuch {label} …")
+                for cmd in (f"ATCRA{ecu.rx:03X}", f"ATSH{tx:03X}",
+                            f"ATFCSH{ecu.tx:03X}", "ATFCSD300000", "ATFCSM1"):
+                    try:
+                        self.elm.command(cmd)
+                    except ELMError:
+                        pass
+                if not self._open_session(ecu):
+                    continue
                 try:
-                    self._request(b"\x10\x01", 2.0, allow_session=True)
-                    self.out("Zurück auf Standardsitzung (10 01).")
-                except (ELMError, UnsafeRequest):
-                    pass
+                    try:
+                        self._request(b"\x3e\x00", 1.0)  # TesterPresent: Sitzung halten
+                    except ELMError:
+                        pass
+                    hits = self._run_dtc_probes(ecu)
+                finally:
+                    self._close_session(ecu)
+        finally:
+            try:
+                self.elm.command("ATST32")  # Timing zurücksetzen
+            except ELMError:
+                pass
+        return hits
 
     # --- Auto-Scan: alle Steuergeräte suchen und auslesen (nur lesend) ----------------------
     def auto_scan(self, progress: Callable[[int, int], None] | None = None) -> AutoScan:

@@ -254,6 +254,8 @@ class Worker(QObject):
                 ex.probe_dtcs(job["ecu"])
             elif op == "extended":
                 ex.read_dtcs_extended(job["ecu"])
+            elif op == "deep":
+                ex.deep_probe_dtcs(job["ecu"])
             elif op == "custom":
                 ex.custom(job["ecu"], job["request"])
         except UnsafeRequest as exc:
@@ -687,11 +689,23 @@ class MainWindow(QMainWindow):
             "oder gelöscht. Mit Warnhinweis."
         )
         self.ext_btn.clicked.connect(self._read_abs_extended)
+        self.deep_btn = QPushButton("ABS tief prüfen …")
+        self.deep_btn.setToolTip(
+            "Letzter Leseversuch, wenn das ABS auf die erweiterte Sitzung gar nicht reagiert: "
+            "probiert andere Adressierung (7DF), längeres Timing und Keepalive. Experimentell, nur lesend."
+        )
+        self.deep_btn.clicked.connect(self._deep_probe)
         row2.addWidget(QLabel("Steuergerät:"))
-        for x in (self.ecu_box, self.id_btn, self.udsdtc_btn, self.probe_btn, self.ext_btn):
+        for x in (self.ecu_box, self.id_btn, self.udsdtc_btn):
             row2.addWidget(x)
         row2.addStretch()
         lay.addLayout(row2)
+
+        row2b = QHBoxLayout()
+        for x in (self.probe_btn, self.ext_btn, self.deep_btn):
+            row2b.addWidget(x)
+        row2b.addStretch()
+        lay.addLayout(row2b)
 
         row3 = QHBoxLayout()
         self.req_edit = QLineEdit()
@@ -710,7 +724,7 @@ class MainWindow(QMainWindow):
         save = QPushButton("Ergebnisse speichern …")
         save.clicked.connect(self._save_explore)
         lay.addWidget(save, alignment=Qt.AlignmentFlag.AlignLeft)
-        self.explore_buttons = [self.mon_btn, self.scan_btn, self.auto_btn, self.id_btn, self.udsdtc_btn, self.probe_btn, self.ext_btn, self.send_btn]
+        self.explore_buttons = [self.mon_btn, self.scan_btn, self.auto_btn, self.id_btn, self.udsdtc_btn, self.probe_btn, self.ext_btn, self.deep_btn, self.send_btn]
         return w
 
     def _explore(self, job: dict, needs_ecu: bool = False) -> None:
@@ -758,6 +772,27 @@ class MainWindow(QMainWindow):
         )
         if answer == QMessageBox.StandardButton.Yes:
             self._explore({"op": "extended", "ecu": ecu})
+
+    def _deep_probe(self) -> None:
+        ecu = self.ecu_box.currentData()
+        if ecu is None:
+            QMessageBox.information(self, "Testmodus", "Bitte zuerst „Steuergeräte suchen“.")
+            return
+        answer = QMessageBox.warning(
+            self,
+            "ABS tief prüfen?",
+            f"Letzter Leseversuch für {ecu.label}, wenn die normale erweiterte Sitzung nicht "
+            "antwortet. Es wird mit anderer Adressierung (7DF), längerem Timing und Keepalive "
+            "gearbeitet und dabei kurz die erweiterte Sitzung (10 03) geöffnet.\n\n"
+            "• Es wird NUR gelesen – nichts geschrieben, gelöscht oder angesteuert.\n"
+            "• Wie bei der erweiterten Sitzung kann die ABS-Warnlampe kurz angehen.\n"
+            "• Experimentell: kann etwas länger dauern.\n\n"
+            "Am besten im Stand ausführen. Fortfahren?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if answer == QMessageBox.StandardButton.Yes:
+            self._explore({"op": "deep", "ecu": ecu})
 
     @Slot(str)
     def _explore_print(self, text: str) -> None:
