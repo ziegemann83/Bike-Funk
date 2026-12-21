@@ -195,8 +195,19 @@ def download_and_extract(asset: dict, token: str | None = None,
                 progress(read, total)
 
     if archive.suffix == ".zip":
-        with zipfile.ZipFile(archive) as z:
-            z.extractall(out_dir)
+        if sys.platform == "darwin":
+            # WICHTIG: zipfile.extractall verliert unter macOS die Ausführbar-Rechte
+            # und die Signatur -> die App startet dann nicht ("kann nicht geöffnet
+            # werden"). ditto behält Rechte, xattrs und Code-Signatur.
+            try:
+                subprocess.run(["/usr/bin/ditto", "-x", "-k", str(archive), str(out_dir)],
+                               check=True, capture_output=True)
+            except (subprocess.CalledProcessError, OSError):
+                with zipfile.ZipFile(archive) as z:
+                    z.extractall(out_dir)
+        else:
+            with zipfile.ZipFile(archive) as z:
+                z.extractall(out_dir)
     else:  # .tar.gz
         with tarfile.open(archive) as t:
             try:
@@ -248,7 +259,32 @@ def install_in_place(out_dir: str | Path) -> Path | None:
             os.rename(backup, target)
         raise
     shutil.rmtree(backup, ignore_errors=True)
+    _bless_macos_app(target)
     return target
+
+
+def _bless_macos_app(app: Path) -> None:
+    """Sicherheitsnetz nach dem Einsetzen: Ausführbar-Rechte setzen und ad-hoc
+    neu signieren. Fängt den Fall ab, dass das Entpacken doch Rechte/Signatur
+    verloren hat – sonst startet die App nicht ("kann nicht geöffnet werden").
+    Best effort: Fehler werden geschluckt, der Start wird dadurch nicht verhindert.
+    """
+    if sys.platform != "darwin":
+        return
+    macos_dir = app / "Contents" / "MacOS"
+    try:
+        for f in macos_dir.iterdir():
+            if f.is_file():
+                f.chmod(0o755)
+    except OSError:
+        pass
+    try:
+        subprocess.run(["/usr/bin/xattr", "-dr", "com.apple.quarantine", str(app)],
+                       check=False, capture_output=True)
+        subprocess.run(["/usr/bin/codesign", "--force", "--deep", "--sign", "-", str(app)],
+                       check=False, capture_output=True)
+    except OSError:
+        pass
 
 
 def relaunch(app_path: str | Path) -> None:

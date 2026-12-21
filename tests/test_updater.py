@@ -66,3 +66,22 @@ def test_check_only_when_newer(monkeypatch):
     monkeypatch.setattr(updater.urllib.request, "urlopen",
                         lambda *a, **k: _FakeResp(json.dumps(_fake_release("v0.0.1")).encode()))
     assert updater.check(current="0.1.0") is None
+
+
+def test_bless_sets_executable_bit(tmp_path, monkeypatch):
+    # Fake-App mit NICHT ausführbarer Hauptdatei (so wie nach kaputtem Entpacken)
+    app = tmp_path / "BikeFunk.app"
+    macos = app / "Contents" / "MacOS"
+    macos.mkdir(parents=True)
+    exe = macos / "BikeFunk"
+    exe.write_bytes(b"\x00")
+    exe.chmod(0o644)
+    monkeypatch.setattr(updater.sys, "platform", "darwin")
+    # xattr/codesign dürfen fehlen (CI/Linux) – best effort, kein Fehler
+    updater._bless_macos_app(app)
+    assert exe.stat().st_mode & 0o111, "Ausführbar-Recht muss gesetzt sein"
+
+
+def test_bless_is_noop_off_macos(tmp_path, monkeypatch):
+    monkeypatch.setattr(updater.sys, "platform", "linux")
+    updater._bless_macos_app(tmp_path)  # darf einfach nichts tun
