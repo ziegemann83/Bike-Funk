@@ -69,6 +69,10 @@ def test_check_only_when_newer(monkeypatch):
 
 
 def test_bless_sets_executable_bit(tmp_path, monkeypatch):
+    import os
+    import pytest
+    if os.name != "posix":
+        pytest.skip("Ausführbar-Bit ist ein POSIX-Konzept (unter Windows kein chmod +x)")
     # Fake-App mit NICHT ausführbarer Hauptdatei (so wie nach kaputtem Entpacken)
     app = tmp_path / "BikeFunk.app"
     macos = app / "Contents" / "MacOS"
